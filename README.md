@@ -23,7 +23,7 @@
 - **Keeps your files yours.** Design changes become CSS rules in one file, `site-editor.css`, so your own stylesheets are never rewritten. Text and order changes touch only those bytes of the HTML; comments, formatting and line endings stay as they were.
 - **Never loses work.** Autosave, undo and redo that keep working across saves, and a version history for every file.
 - **Starts from anything.** The example site, a blank page, a folder on your computer, an uploaded folder or zip, or a live website copied from its address.
-- **Publishes safely.** GitHub Pages, SFTP, FTP/FTPS or a folder, always after a file list, a diff, a secret scan and an explicit "Yes, put this online", with a backup, a live check and one-step undo.
+- **Publishes safely.** GitHub Pages, SFTP, FTP/FTPS or a folder, always after a file list, a diff, a secret scan and an explicit "Yes, put these changes online", with a backup, a live check and one-step undo.
 - **Plain words, two languages.** An English or Korean interface with everyday wording: "Publish", "See changes", "Just this one / All similar", and sizes in "× normal text size" instead of CSS units.
 
 ## Screenshots
@@ -56,7 +56,7 @@ cd site-editor
 
 Switch the interface language with the **한국어 / English** button at the top right.
 
-To open one site folder directly, run `python3 editor.py --site path/to/your-site` (on Windows you can also drag the folder onto `start.cmd`). The folder joins the home screen and opens in the editor; with `--no-browser` the command only prints the local address, which carries a one-time key: `http://127.0.0.1:8770/p/1a2b3c4d5e/?t=…`.
+To open one site folder directly, run `python3 editor.py --site path/to/your-site` (on Windows you can also drag the folder onto `start.cmd`). The folder joins the home screen and opens in the editor; with `--no-browser` the command only prints the local address, which carries a key that changes on every run: `http://127.0.0.1:8770/p/1a2b3c4d5e/?t=…`.
 
 **First five minutes:** on the home screen click **New → Example site**, then
 
@@ -83,7 +83,7 @@ Nothing goes online until you have seen it, and every step can be undone:
 ## Security model
 
 - **Local only.** The server listens on `127.0.0.1` and accepts only requests whose `Host` is `127.0.0.1` or `localhost` on its port, so other machines and DNS-rebinding pages cannot reach it.
-- **A new key every run.** The launcher opens a one-time address that is traded for an `HttpOnly`, `SameSite=Strict` cookie, and every API call must also carry the key in a header, so other websites cannot drive the editor from your browser.
+- **A new key every run.** The launcher opens an address that carries the key and trades it for an `HttpOnly`, `SameSite=Strict` cookie, and every API call must also carry the key in a header, so other websites cannot drive the editor from your browser.
 - **Where passwords go.** If `keyring` is installed, server passwords and SSH key passphrases go to the operating system's credential store (Windows Credential Manager, macOS Keychain, Secret Service on Linux). Otherwise they are kept in `~/.site-editor/secrets.json`, created with `0600` permissions inside a `0700` folder. They are never sent back to the browser, logged or written into a site, and they reach OpenSSH through `SSH_ASKPASS`, never on a command line. The settings screen shows which of the two is in use.
 - **Your tool folder.** `~/.site-editor` holds the session key, publish settings, server backups and the version history, and is readable by your user only.
 - **Imports and uploads.** Importing a site follows links and redirects only within that site, with limits on pages, file sizes and total size. Uploaded folders and zips cannot write outside their project folder (zip-slip), and are capped at 200 MB.
@@ -123,7 +123,7 @@ flowchart LR
 python3 -m unittest discover -s tests -v      # or: python3 -m pytest -q
 ```
 
-The 109 tests run offline in about ten seconds, against fake sites, a fake FTP server and a local bare git remote, and CI runs them on Ubuntu and Windows with Python 3.10 and 3.13. They cover byte-exact HTML editing and line endings, CSS validation, undo across saves, imports (link rewriting, redirects, page limits), uploads (zip-slip, broken zips), every publish target (backup, rollback, secret blocking, SFTP batch commands), the token, cookie and host checks, the launcher, and translation coverage. Three of them drive Edge or Chrome (the in-page editor, thumbnails, importing a JavaScript-drawn page) and are skipped when neither is installed.
+The 110 tests run offline in about ten seconds, against fake sites, a fake FTP server and a local bare git remote, and CI runs them on Ubuntu and Windows with Python 3.10 and 3.13. They cover byte-exact HTML editing and line endings, CSS validation, undo across saves, imports (link rewriting, redirects, page limits), uploads (zip-slip, broken zips), every publish target (backup, rollback, secret blocking, SFTP batch commands), the token, cookie and host checks, the launcher, and translation coverage. Three of them drive Edge or Chrome (the in-page editor, thumbnails, importing a JavaScript-drawn page) and are skipped when neither is installed.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
