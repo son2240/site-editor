@@ -4,7 +4,7 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - 2026-12-24
+## 0.1.0 - 2026-12-24
 
 The first release.
 
@@ -98,5 +98,3 @@ The first release.
   Snapshots made by earlier builds stay in the app's `.history/` folder.
 - CI runs the tests on Ubuntu and Windows with Python 3.10 (the oldest supported version)
   and 3.13, instead of 3.12 only.
-
-[0.1.0]: https://github.com/son2240/site-editor/releases/tag/v0.1.0
