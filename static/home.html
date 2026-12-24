@@ -229,6 +229,7 @@ function deleteDialog(p) {
   f.append(el("button", { class: "btn", "data-close": "", text: "취소" }), go);
 }
 const exampleTemplate = () => (window.SE_I18N && SE_I18N.lang === "en" ? "example-en" : "example-ko");
+const blankTemplate = () => (window.SE_I18N && SE_I18N.lang === "en" ? "blank-en" : "blank");
 async function createFrom(template, name) {
   try { const r = await api("/api/projects/new", { name, template }); openProject(r.id); } catch (x) { toast(x.message); }
 }
@@ -239,11 +240,11 @@ $("#newBtn").onclick = () => {
   const choice = (value, title, desc) => {
     const r = el("input", { type: "radio", name: "tpl", value });
     r.checked = value === tpl;
-    r.onchange = () => { tpl = value; inp.value = T(value === "blank" ? "새 사이트" : "예시 사이트"); };
+    r.onchange = () => { tpl = value; inp.value = T(value.startsWith("blank") ? "새 사이트" : "예시 사이트"); };
     return el("label", { class: "switch" }, r, el("span", {}, title, el("small", { text: desc })));
   };
   b.append(choice(exampleTemplate(), "예시 사이트 (카페)", "사진·메뉴 카드·소개가 들어 있는 완성된 한 쪽짜리 사이트. 바로 고쳐 보며 익히기 좋습니다."),
-    choice("blank", "빈 사이트", "제목과 글 두 칸만 있는 깨끗한 시작"),
+    choice(blankTemplate(), "빈 사이트", "제목과 글 두 칸만 있는 깨끗한 시작"),
     el("div", { class: "field" }, el("label", { text: "프로젝트 이름" }), inp));
   f.append(el("button", { class: "btn", "data-close": "", text: "취소" }), el("button", { class: "btn primary", text: "만들기", onclick: () => createFrom(tpl, inp.value) }));
   setTimeout(() => inp.select(), 50);
@@ -375,11 +376,11 @@ $("#settingsBtn").onclick = async () => {
   b.innerHTML = "";
   const startup = el("input", { type: "checkbox" }); startup.checked = s.startup;
   const store = el("input", { type: "text", value: s.storage });
-  b.append(
+  b.append(...[  // the Windows-only switch and button are left out on macOS and Linux
     s.shortcuts ? el("label", { class: "switch" }, startup, el("span", {}, "Windows 를 켤 때 조용히 대기", el("small", { text: "켜 두면 바로가기를 누르자마자 창이 뜹니다. 창 없이 뒤에서 기다리기만 합니다." }))) : null,
     el("div", { class: "field" }, el("label", { text: "보관함 위치 (새로 만들기 · 업로드 · 사본이 저장되는 곳)" }), store),
     el("p", { class: "muted" }, "서버 비밀번호 보관: ", el("span", { text: s.secret_store === "keyring" ? "운영체제의 자격 증명 저장소 (Windows 자격 증명 관리자 · macOS 키체인)" : "이 사용자만 읽는 로컬 파일 (~/.site-editor/secrets.json)" })),
-    s.shortcuts ? el("button", { class: "btn", text: "바탕화면 · 시작 메뉴 바로가기 만들기", onclick: async () => { try { const r = await api("/api/install", {}); toast("바로가기를 만들었습니다"); } catch (x) { toast(x.message); } } }) : null);
+    s.shortcuts ? el("button", { class: "btn", text: "바탕화면 · 시작 메뉴 바로가기 만들기", onclick: async () => { try { const r = await api("/api/install", {}); toast("바로가기를 만들었습니다"); } catch (x) { toast(x.message); } } }) : null].filter(Boolean));
   f.append(el("button", { class: "btn", "data-close": "", text: "닫기" }), el("button", { class: "btn primary", text: "저장", onclick: async () => {
     const body = s.shortcuts ? { startup: startup.checked, storage: store.value } : { storage: store.value };
     try { await api("/api/settings", body); $("#dlg").close(); toast("설정을 저장했습니다"); load(); } catch (x) { toast(x.message); } } }));

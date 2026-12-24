@@ -272,6 +272,34 @@ main { max-width: 60rem; margin: 0 auto; padding: 0 1.25rem; }
 }
 
 
+TEMPLATES["blank-en"] = ("Blank site", {
+    "index.html": """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{name}</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top"><strong>{name}</strong></header>
+  <main>
+    <section class="hero">
+      <h1>Double-click this title to change it</h1>
+      <p>Write your introduction here. Drag blocks to change their order, and use the handles to resize them.</p>
+    </section>
+    <section class="block">
+      <h2>A second block</h2>
+      <p>Not needed? Remove it in the Code tab.</p>
+    </section>
+  </main>
+  <footer class="foot">© {name}</footer>
+</body>
+</html>
+""",
+    "style.css": TEMPLATES["blank"][1]["style.css"],
+})
+
 EXAMPLES = Path(__file__).resolve().parent / "examples"
 TEMPLATES["example-ko"] = ("예시 사이트 (카페)", EXAMPLES / "cafe-ko")
 TEMPLATES["example-en"] = ("Example site (café)", EXAMPLES / "cafe-en")

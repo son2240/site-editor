@@ -193,7 +193,7 @@
     "직전 배포 때 백업한 서버 파일을 다시 올리고, 그때 새로 올린 파일은 지웁니다":
       ["지난번에 백업해 둔 파일을 다시 올리고, 그때 새로 올린 파일은 지웁니다", "Puts back the files backed up last time and removes the ones added then"],
     "되돌리기": [null, "Undo"], "배포": ["공개", "Publish"], "진행 상황": [null, "Progress"], "사이트 열기 ↗": [null, "Open the site ↗"],
-    "새 파일": [null, "new"], "새 사이트": [null, "New site"],
+    "새 파일": [null, "new"], "수정됨": [null, "changed"], "삭제됨": [null, "deleted"], "새 사이트": [null, "New site"],
     // home
     "프로젝트 검색 (이름 · 폴더)": [null, "Search projects (name · folder)"], "설정": [null, "Settings"],
     "새로 시작하기": [null, "Start something"], "새로 만들기": [null, "New"], "빈 사이트에서 시작": [null, "Start from a blank site"],
@@ -273,7 +273,8 @@
     "the files changed after you reviewed them; review again": ["확인한 뒤에 파일이 바뀌었습니다. 다시 확인해 주세요", "Files changed after you checked them; please check again"],
     "the files changed after you reviewed them; review the diff again": ["확인한 뒤에 파일이 바뀌었습니다. 다시 확인해 주세요", "Files changed after you checked them; please check again"],
     "deploy needs explicit confirmation": ["올려도 된다는 확인이 필요합니다", "Please confirm before publishing"],
-    "no deploy to roll back": ["되돌릴 공개 기록이 없습니다", "Nothing to undo"]
+    "no deploy to roll back": ["되돌릴 공개 기록이 없습니다", "Nothing to undo"],
+    "nothing has been published from this folder yet": ["이 폴더에서 아직 공개한 적이 없습니다", "Nothing has been published from this folder yet"]
   };
   // [pattern, Korean output, English output] — $1, $2 … are the captured parts; {t:$n} also translates that part
   var P = [

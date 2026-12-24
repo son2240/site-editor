@@ -211,6 +211,20 @@ class DeployTest(unittest.TestCase):
         res = deploy.deploy(self.site, "", r["change_id"], log=lambda s: None)
         self.assertEqual(self.head_remote(), res["commit"])
 
+    def test_rollback_needs_something_published(self):
+        import targets
+        fresh = Path(tempfile.mkdtemp(prefix="site-editor-fresh-")) / "site"
+        fresh.mkdir()
+        (fresh / "index.html").write_text("<p>mine</p>\n", encoding="utf-8")
+        git(fresh, "init", "-q", "-b", "main")
+        git(fresh, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x")
+        git(fresh, "remote", "add", "origin", str(self.remote))  # never pushed from here
+        t = {"type": "git", "site": str(fresh), "id": "x"}
+        self.assertFalse(targets.review(t)["can_rollback"])
+        with self.assertRaises(targets.TargetError):  # would push a revert of a commit nobody published
+            targets.rollback(t, log=lambda s: None)
+        self.assertTrue(targets.review({"type": "git", "site": str(self.site), "id": "y"})["can_rollback"])
+
     def test_repo_info_for_github_pages(self):
         git(self.site, "remote", "set-url", "origin", "https://github.com/someone/someone.github.io.git")
         self.assertEqual(deploy.repo_info(self.site)["site_url"], "https://someone.github.io/")

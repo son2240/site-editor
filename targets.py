@@ -397,6 +397,7 @@ def review(t: dict) -> dict:
     if t["type"] == "git":
         r = deploy.review(Path(t["site"]))
         r["target"] = public(t)
+        r["can_rollback"] = deploy.upstream(Path(t["site"]).resolve()) is not None  # something was pushed
         return r
     site = Path(t["site"])
     now, before = local_files(site), _manifest(t)
@@ -523,7 +524,9 @@ def verify_urls(site_url: str, site: Path, paths: list[str], log, wait_sec: int 
 def rollback(t: dict, log=print) -> dict:
     """Undo the last deploy of this target (one step)."""
     if t["type"] == "git":
-        site = Path(t["site"])
+        site = Path(t["site"]).resolve()
+        if deploy.upstream(site) is None:  # reverting would publish the undoing of a commit never published
+            raise TargetError("nothing has been published from this folder yet")
         if deploy.review(site)["files"]:
             raise TargetError("save or discard your local edits before rolling back")
         last = deploy.git(site, "log", "-1", "--format=%h %s").strip()
