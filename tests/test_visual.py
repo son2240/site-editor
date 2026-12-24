@@ -75,6 +75,21 @@ class HtmlMap(unittest.TestCase):
         with self.assertRaises(htmlmap.EditError):  # not siblings
             htmlmap.apply(PAGE, [{"op": "move", "id": h1.id, "target": h1.id + 3}])
 
+    def test_windows_line_endings_are_kept(self):
+        crlf = PAGE.replace("\n", "\r\n")
+        nodes = htmlmap.parse(crlf)
+        a = next(n for n in nodes if 'id="a"' in crlf[n.start:n.start_end])
+        b = next(n for n in nodes if 'id="b"' in crlf[n.start:n.start_end])
+        moved = htmlmap.apply(crlf, [{"op": "move", "id": b.id, "target": a.id, "where": "before"}])
+        self.assertEqual(moved, htmlmap.apply(PAGE, [{"op": "move", "id": b.id, "target": a.id, "where": "before"}])
+                         .replace("\n", "\r\n"))  # same result, every line still ends in CRLF
+
+    def test_snippet_goes_after_doctype_when_head_end_is_missing(self):
+        self.assertEqual(htmlmap.inject_head("<!doctype html><title>x</title><p>hi", "<S>"),
+                         "<!doctype html><S><title>x</title><p>hi")  # before the doctype = quirks mode
+        self.assertEqual(htmlmap.inject_head("<html><head><title>x</title><body><p>hi", "<S>"),
+                         "<html><head><title>x</title><S><body><p>hi")
+
     def test_implied_end_tags(self):
         src = "<body><ul><li>a<li>b</ul></body>"
         self.assertEqual(htmlmap.apply(src, [{"op": "inner", "id": 1, "html": "A"}]), "<body><ul><li>A<li>b</ul></body>")
@@ -119,6 +134,20 @@ class Styles(unittest.TestCase):
         self.assertEqual(styles.ensure_link(once), once)
         self.assertLess(once.index("style.css"), once.index(styles.FILE))  # last in <head>: editor rules win
 
+    def test_link_in_pages_without_a_head_end_tag(self):
+        self.assertEqual(styles.ensure_link("<!doctype html><title>x</title><body><p>hi"),
+                         f"<!doctype html><title>x</title>  {styles.LINK}\n<body><p>hi")
+        self.assertTrue(styles.ensure_link("<!doctype html><title>x</title><p>hi").startswith("<!doctype html>"))
+        verification = "google-site-verification: google0123456789abcdef.html"
+        self.assertEqual(styles.ensure_link(verification), verification)  # not a page: never touched
+        crlf = PAGE.replace("\n", "\r\n")
+        self.assertIn(f"{styles.LINK}\r\n</head>", styles.ensure_link(crlf))
+
+    def test_link_path_is_relative_to_the_page(self):
+        sub = styles.ensure_link(PAGE, "../site-editor.css")
+        self.assertIn('<link rel="stylesheet" href="../site-editor.css" data-site-editor>', sub)
+        self.assertEqual(styles.ensure_link(styles.ensure_link(PAGE), "../site-editor.css"), sub)  # an old link is fixed
+
 
 class SaveAll(unittest.TestCase):
     def setUp(self):
@@ -141,6 +170,33 @@ class SaveAll(unittest.TestCase):
         self.assertIn(styles.LINK, (self.site / "about.html").read_text(encoding="utf-8"))
         self.assertEqual(self.ed.read_styles()["rules"], Styles.RULES)
         self.assertEqual(len(self.ed.list_history()), 2)  # both existing pages snapshotted before writing
+
+    def test_pages_in_subfolders_link_the_stylesheet_at_the_top(self):
+        (self.site / "about").mkdir()
+        (self.site / "about" / "index.html").write_text(PAGE, encoding="utf-8")
+        self.ed.save_all({"rules": Styles.RULES})
+        self.assertIn('href="../site-editor.css"', (self.site / "about" / "index.html").read_text(encoding="utf-8"))
+        self.assertIn('href="site-editor.css"', (self.site / "index.html").read_text(encoding="utf-8"))
+
+    def test_saving_keeps_windows_line_endings(self):
+        crlf = PAGE.replace("\n", "\r\n").encode("utf-8")
+        (self.site / "index.html").write_bytes(crlf)
+        h1 = next(n for n in htmlmap.parse(PAGE) if n.tag == "h1")
+        self.ed.save_all({"page": "index.html", "html_edits": [{"op": "inner", "id": h1.id, "html": "Line one<br>\nline two"}]})
+        saved = (self.site / "index.html").read_bytes()
+        self.assertEqual(saved, crlf.replace(b"Hello <em>world</em>", b"Line one<br>\r\nline two"))  # nothing else moved
+        self.ed.write_file("index.html", PAGE.replace("Hello", "Hi"))  # the code box sends LF
+        self.assertNotIn(b"\n", (self.site / "index.html").read_bytes().replace(b"\r\n", b""))
+
+    def test_unchanged_content_file_keeps_its_comments(self):
+        hand = "// my notes\nwindow.SITE = { title: 'Hi', /* keep me */ items: [1, 2] };\n"
+        (self.site / "content.js").write_text(hand, encoding="utf-8")
+        data = self.ed.read_content()["data"]
+        res = self.ed.save_all({"data": data, "rules": Styles.RULES})  # a design change; the content is as it was
+        self.assertNotIn("content.js", res["saved"])
+        self.assertEqual((self.site / "content.js").read_text(encoding="utf-8"), hand)
+        data["title"] = "Hello"
+        self.assertIn("content.js", self.ed.save_all({"data": data})["saved"])
 
     def test_removing_all_rules_keeps_an_empty_file(self):
         self.ed.save_all({"rules": Styles.RULES})

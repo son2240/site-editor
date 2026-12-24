@@ -24,6 +24,7 @@ import difflib
 import hashlib
 import json
 import mimetypes
+import posixpath
 import re
 import secrets
 import shutil
@@ -54,6 +55,17 @@ MAX_UPLOAD = 3 * 1024 * 1024
 MAX_BODY = 6 * 1024 * 1024
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 KEEP_SNAPSHOTS = 400
+
+
+def read_text(p: Path) -> str:
+    """A text file exactly as stored: Windows (CRLF) line endings stay as they are."""
+    return p.read_bytes().decode("utf-8")
+
+
+def newlines_like(text: str, ref: str) -> str:
+    """`text` with the line endings that `ref` (the file it goes into) uses."""
+    text = text.replace("\r\n", "\n")
+    return text.replace("\n", "\r\n") if htmlmap.newline(ref) == "\r\n" else text
 
 
 class Editor:
@@ -172,23 +184,36 @@ class Editor:
         rules = styles.parse(p.read_text(encoding="utf-8")) if p.exists() else []
         return {"rules": rules, "warnings": styles.warnings(rules), "fonts": sorted(styles.FONT_IMPORTS)}
 
+    def _like_existing(self, rel: str, text: str) -> str:
+        p = self.site / rel
+        return newlines_like(text, read_text(p)) if p.exists() else text
+
+    def _data_unchanged(self, data) -> bool:
+        p = self.site / self.data_file
+        try:
+            return p.exists() and jsdata.parse(read_text(p))[1] == data
+        except (jsdata.DataError, UnicodeDecodeError):
+            return False
+
     def plan(self, body: dict) -> dict[str, str]:
-        """New text for every file the save would change: {rel: text}."""
+        """New text for every file the save would change: {rel: text}. Files keep their line
+        endings (CRLF stays CRLF), so only the edited parts differ."""
         out: dict[str, str] = {}
-        if "data" in body and body["data"] is not None:
+        if "data" in body and body["data"] is not None and not self._data_unchanged(body["data"]):
+            # (an unchanged data file is not rewritten: its comments and layout stay as written)
             text = jsdata.dump(body.get("name", "SITE"), body["data"])
             jsdata.parse(text)
-            out[self.data_file] = text
+            out[self.data_file] = self._like_existing(self.data_file, text)
         if "rules" in body and body["rules"] is not None:
             rules = styles.validate(body["rules"])
             css_path = self.site / styles.FILE
             if rules or css_path.exists():
-                out[styles.FILE] = styles.render(rules)
+                out[styles.FILE] = self._like_existing(styles.FILE, styles.render(rules))
             if rules:
                 for page in self.pages():
-                    p = self.resolve(page)
-                    html = p.read_text(encoding="utf-8")
-                    linked = styles.ensure_link(html)
+                    html = read_text(self.resolve(page))
+                    # the stylesheet sits at the top of the site: about/index.html links ../site-editor.css
+                    linked = styles.ensure_link(html, posixpath.relpath(styles.FILE, posixpath.dirname(page) or "."))
                     if linked != html:
                         out[page] = linked
         if body.get("page") and body.get("html_edits"):
@@ -196,19 +221,21 @@ class Editor:
             p = self.resolve(page)
             if p.suffix.lower() not in HTML_EXT:
                 raise ValueError("HTML edits need an .html page")
-            base = out.get(page, p.read_text(encoding="utf-8"))
+            base = out.get(page, read_text(p))
+            # typed text comes from the browser with LF line breaks: give it the file's own
+            edits = [dict(e, html=newlines_like(str(e["html"]), base)) if e.get("op") == "inner" and "html" in e else e
+                     for e in body["html_edits"]]
             # edits address ids of the saved file; the <link> (if added) is in <head>, outside <body>
-            out[page] = htmlmap.apply(base, body["html_edits"])
+            out[page] = htmlmap.apply(base, edits)
         # drop no-op entries
-        return {k: v for k, v in out.items() if not (self.site / k).exists()
-                or (self.site / k).read_text(encoding="utf-8") != v}
+        return {k: v for k, v in out.items() if not (self.site / k).exists() or read_text(self.site / k) != v}
 
     def preview_diff(self, body: dict) -> dict:
         changes = self.plan(body)
         parts = []
         for rel, new in sorted(changes.items()):
             p = self.site / rel
-            old = p.read_text(encoding="utf-8").splitlines(True) if p.exists() else []
+            old = read_text(p).splitlines(True) if p.exists() else []
             parts.append("".join(difflib.unified_diff(old, new.splitlines(True), f"saved/{rel}", f"new/{rel}")))
         warn = styles.warnings(styles.validate(body.get("rules") or [])) if body.get("rules") else []
         return {"files": sorted(changes), "diff": "\n".join(parts), "warnings": warn}
@@ -269,6 +296,8 @@ class Editor:
             jsdata.parse(text)
         if rel == styles.FILE:
             styles.validate(styles.parse(text))
+        if p.exists():  # the code box hands text over with LF line breaks; keep the file's own
+            text = newlines_like(text, read_text(p))
         with self.lock:
             self.snapshot(p, "file saved")
             p.write_text(text, encoding="utf-8", newline="\n")

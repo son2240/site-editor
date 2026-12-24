@@ -12,8 +12,16 @@ from __future__ import annotations
 
 import re
 
+import htmlmap
+
 FILE = "site-editor.css"
-LINK = f'<link rel="stylesheet" href="{FILE}" data-site-editor>'
+
+
+def link_tag(href: str = FILE) -> str:
+    return f'<link rel="stylesheet" href="{href}" data-site-editor>'
+
+
+LINK = link_tag()
 MOBILE_QUERY = "(max-width: 720px)"
 HEADER = ("/* site-editor.css: written by the site editor (https://github.com/son2240/site-editor).\n"
           "   Safe to edit by hand; delete this file and its <link> to undo all visual changes. */\n")
@@ -115,13 +123,21 @@ def parse(css: str) -> list[dict]:
     return rules
 
 
-def ensure_link(html: str) -> str:
-    if "data-site-editor" in html or f'href="{FILE}"' in html:
+def ensure_link(html: str, href: str = FILE) -> str:
+    """Link site-editor.css last in <head>. `href` is the file's path relative to the page
+    ("../site-editor.css" for about/index.html). Text that is not a whole page is left alone."""
+    want = link_tag(href)
+    if want in html:
         return html
-    i = html.lower().rfind("</head>")
-    if i < 0:
-        return LINK + "\n" + html
-    return html[:i] + "  " + LINK + "\n" + html[i:]
+    old = re.search(r'<link rel="stylesheet" href="[^"]*" data-site-editor>', html)
+    if old:  # our link with a path for another folder (earlier versions linked every page as if at the top)
+        return html[:old.start()] + want + html[old.end():]
+    if "data-site-editor" in html or f'href="{href}"' in html:
+        return html  # linked by hand
+    i = htmlmap.head_insert_at(html)
+    if i is None:
+        return html
+    return html[:i] + "  " + want + htmlmap.newline(html) + html[i:]
 
 
 def warnings(rules: list[dict]) -> list[str]:

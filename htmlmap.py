@@ -121,10 +121,33 @@ def instrument(text: str) -> str:
     return "".join(out)
 
 
-def inject_head(text: str, snippet: str) -> str:
-    """Insert `snippet` right before </head> (or at the start if there is no head)."""
+def head_insert_at(text: str) -> int | None:
+    """Offset at the end of <head>, where a tag added to the head belongs: before </head>, or before
+    <body> when the (optional) </head> is left out, or after <html> / <!doctype> when both are.
+    None for text that is not a whole page (a fragment, a search-engine verification file...)."""
     i = text.lower().rfind("</head>")
-    return text[:i] + snippet + text[i:] if i >= 0 else snippet + text
+    if i >= 0:
+        return i
+    m = re.search(r"<body[\s>/]", text, re.I)
+    if m:
+        return m.start()
+    for rx in (r"<html\b[^>]*>", r"<!doctype\b[^>]*>"):
+        m = re.search(rx, text, re.I)
+        if m:
+            return m.end()
+    return None
+
+
+def inject_head(text: str, snippet: str) -> str:
+    """Insert `snippet` at the end of <head>; never before <!doctype>, which would switch the
+    page into quirks mode."""
+    i = head_insert_at(text)
+    return text[:i] + snippet + text[i:] if i is not None else snippet + text
+
+
+def newline(text: str) -> str:
+    """The line ending a text mostly uses: "\r\n" (Windows) or "\n"."""
+    return "\r\n" if text.count("\r\n") * 2 > text.count("\n") else "\n"
 
 
 ID_ATTR_RE = re.compile(r' data-se-id="(\d+)"')
@@ -190,9 +213,11 @@ def apply(text: str, edits: list[dict]) -> str:
 
 
 def _line_start(text: str, pos: int) -> int:
-    """Start of the whitespace run (including one preceding newline) before `pos`,
+    """Start of the whitespace run (including one preceding line break, LF or CRLF) before `pos`,
     or `pos` itself if the element does not start its own line."""
     i = pos
     while i > 0 and text[i - 1] in " \t":
         i -= 1
-    return i - 1 if i > 0 and text[i - 1] == "\n" else pos
+    if i > 0 and text[i - 1] == "\n":
+        return i - 2 if i > 1 and text[i - 2] == "\r" else i - 1
+    return pos
