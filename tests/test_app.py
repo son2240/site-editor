@@ -105,6 +105,32 @@ class ProjectList(unittest.TestCase):
         self.assertFalse((self.store.parent / "escaped.txt").exists())
         self.assertEqual(len([x for x in self.store.iterdir() if x.name.startswith("Bad")]), 0)  # cleaned up
 
+    def test_zip_upload_edge_cases(self):
+        def zipped(entries, method=zipfile.ZIP_DEFLATED):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", method) as z:
+                for name, data in entries:
+                    z.writestr(name, data)
+            return buf.getvalue()
+
+        p = projects.upload_zip("Nested", zipped([("site/site/index.html", PAGE), ("site/site/a.css", "p{}")]))
+        self.assertTrue((Path(p["path"]) / "index.html").exists())  # 'site/site' used to collide while flattening
+        p = projects.upload_zip("Marker", zipped([("index.html", PAGE), (projects.MARKER, "{}")]))
+        self.assertFalse((Path(p["path"]) / projects.MARKER).exists())  # our bookkeeping name is skipped
+        broken = bytearray(zipped([("index.html", PAGE), ("b.txt", "HELLOWORLD")], zipfile.ZIP_STORED))
+        broken[broken.find(b"HELLOWORLD")] ^= 0xFF
+        with self.assertRaises(projects.ProjectError) as cm:  # not a raw BadZipFile
+            projects.upload_zip("Broken", bytes(broken))
+        self.assertIn("손상", str(cm.exception))
+        with mock.patch.object(projects, "MAX_UPLOAD_BYTES", 1000), self.assertRaises(projects.ProjectError):
+            projects.upload_zip("Big", zipped([("index.html", PAGE), ("big.bin", b"0" * 5000)]))
+        self.assertEqual(sorted(x.name for x in self.store.iterdir()), ["Marker", "Nested"])  # failures cleaned up
+
+    def test_upload_refuses_names_with_line_breaks(self):
+        up = projects.start_upload("Names")
+        with self.assertRaises(projects.ProjectError):
+            projects.upload_file(up["upload"], "x.html\nput ~/.ssh/id_rsa", b"x")
+
     def test_export_zip_skips_git(self):
         src = make_folder()
         (src / ".git").mkdir()

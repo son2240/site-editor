@@ -21,6 +21,7 @@ import threading
 import time
 import uuid
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 import credstore
@@ -30,6 +31,7 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", ".history", ".site-
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 MAX_FILES = 5000
 NAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+MARKER = ".site-editor-upload"  # bookkeeping file of an unfinished upload
 _lock = threading.Lock()
 
 
@@ -292,10 +294,12 @@ def create(name: str, template: str = "blank") -> dict:
 
 
 def safe_rel(rel: str) -> str:
+    """A relative path inside the upload, or "" for files that are skipped (.git, our marker)."""
     p = PurePosixPath(str(rel).replace("\\", "/"))
-    if p.is_absolute() or not p.parts or any(part in ("..", "") or ":" in part for part in p.parts):
-        raise ProjectError(f"잘못된 파일 경로: {rel}")
-    if SKIP_DIRS & set(p.parts):
+    if p.is_absolute() or not p.parts or any(part in ("..", "") or ":" in part for part in p.parts) \
+            or re.search(r"[\x00-\x1f\x7f]", str(rel)):  # line breaks etc. are never part of a real file name
+        raise ProjectError(f"잘못된 파일 경로: {rel!r}")
+    if SKIP_DIRS & set(p.parts) or MARKER in p.parts:
         return ""
     return p.as_posix()
 
@@ -306,16 +310,19 @@ def start_upload(name: str) -> dict:
     dst = _unique_dir(storage_root(), name)
     dst.mkdir(parents=True)
     token = uuid.uuid4().hex[:12]
-    (dst / ".site-editor-upload").write_text(json.dumps({"token": token, "name": name, "bytes": 0}), encoding="utf-8")
+    (dst / MARKER).write_text(json.dumps({"token": token, "name": name, "bytes": 0}), encoding="utf-8")
     return {"upload": token, "folder": str(dst)}
 
 
 def _upload_dir(token: str) -> Path:
     root = storage_root()
     for d in root.iterdir() if root.exists() else []:
-        marker = d / ".site-editor-upload"
-        if marker.is_file() and json.loads(marker.read_text(encoding="utf-8")).get("token") == token:
-            return d
+        marker = d / MARKER
+        try:
+            if marker.is_file() and json.loads(marker.read_text(encoding="utf-8")).get("token") == token:
+                return d
+        except (OSError, ValueError):
+            continue  # a broken marker of some other upload must not block this one
     raise ProjectError("업로드를 찾을 수 없습니다")
 
 
@@ -324,7 +331,7 @@ def upload_file(token: str, rel: str, data: bytes) -> None:
     rel = safe_rel(rel)
     if not rel:
         return
-    marker = d / ".site-editor-upload"
+    marker = d / MARKER
     info = json.loads(marker.read_text(encoding="utf-8"))
     info["bytes"] += len(data)
     if info["bytes"] > MAX_UPLOAD_BYTES:
@@ -338,9 +345,9 @@ def upload_file(token: str, rel: str, data: bytes) -> None:
 def _flatten_single_dir(d: Path) -> None:
     """A folder uploaded as 'site/index.html' becomes 'index.html' at the top."""
     while True:
-        kids = [k for k in d.iterdir() if k.name != ".site-editor-upload"]
+        kids = [k for k in d.iterdir() if k.name != MARKER]
         if len(kids) == 1 and kids[0].is_dir() and not (d / "index.html").exists():
-            inner = kids[0]
+            inner = kids[0].rename(d / f".flatten-{uuid.uuid4().hex[:8]}")  # 'site/site/...' must not collide
             for k in list(inner.iterdir()):
                 shutil.move(str(k), str(d / k.name))
             inner.rmdir()
@@ -350,8 +357,8 @@ def _flatten_single_dir(d: Path) -> None:
 
 def finish_upload(token: str) -> dict:
     d = _upload_dir(token)
-    info = json.loads((d / ".site-editor-upload").read_text(encoding="utf-8"))
-    (d / ".site-editor-upload").unlink()
+    info = json.loads((d / MARKER).read_text(encoding="utf-8"))
+    (d / MARKER).unlink()
     _flatten_single_dir(d)
     if entry_page(d) is None:
         shutil.rmtree(d, ignore_errors=True)
@@ -369,14 +376,19 @@ def upload_zip(name: str, data: bytes) -> dict:
     infos = [i for i in zf.infolist() if not i.is_dir()]
     if len(infos) > MAX_FILES:
         raise ProjectError("파일이 너무 많습니다")
-    if sum(i.file_size for i in infos) > MAX_UPLOAD_BYTES * 2:
-        raise ProjectError("압축을 풀면 너무 큽니다")
+    # zip bombs: zipfile never returns more than a member's declared size (more fails its CRC check)
+    if sum(i.file_size for i in infos) > MAX_UPLOAD_BYTES:
+        raise ProjectError("압축을 풀면 200MB를 넘습니다")
     up = start_upload(name)
     try:
         for i in infos:
             rel = safe_rel(i.filename)  # rejects ../ and absolute paths (zip slip)
             if rel:
-                upload_file(up["upload"], rel, zf.read(i))
+                try:
+                    data = zf.read(i)
+                except (zipfile.BadZipFile, zlib.error, EOFError) as e:
+                    raise ProjectError(f"zip 파일이 손상되었습니다: {i.filename} ({e})") from None
+                upload_file(up["upload"], rel, data)
         return finish_upload(up["upload"])
     except Exception:
         shutil.rmtree(up["folder"], ignore_errors=True)
