@@ -355,6 +355,13 @@ class Launcher(unittest.TestCase):
                 mock.patch.object(launcher.os.path, "isfile", side_effect=lambda p: p == chrome):
             self.assertEqual(launcher._app_browser(), chrome)
 
+    def test_linux_prefers_chrome_to_edge(self):
+        found = {"microsoft-edge": "/usr/bin/microsoft-edge", "google-chrome": "/usr/bin/google-chrome"}
+        with mock.patch.object(launcher.os, "name", "posix"), mock.patch.object(launcher.sys, "platform", "linux"), \
+                mock.patch.object(launcher.shutil, "which", side_effect=found.get), \
+                mock.patch.object(launcher.os.path, "isfile", side_effect=lambda p: p in found.values()):
+            self.assertEqual(launcher._app_browser(), "/usr/bin/google-chrome")
+
     def test_ping_false_when_nothing_listens(self):
         self.assertFalse(launcher.ping(1, timeout=0.2))
 

@@ -123,7 +123,7 @@ flowchart LR
 python3 -m unittest discover -s tests -v      # or: python3 -m pytest -q
 ```
 
-The 106 tests run offline in about ten seconds, against fake sites, a fake FTP server and a local bare git remote, and CI runs them on Ubuntu and Windows with Python 3.10 and 3.13. They cover byte-exact HTML editing and line endings, CSS validation, undo across saves, imports (link rewriting, redirects, page limits), uploads (zip-slip, broken zips), every publish target (backup, rollback, secret blocking, SFTP batch commands), the token, cookie and host checks, the launcher, and translation coverage. Three of them drive Edge or Chrome (the in-page editor, thumbnails, importing a JavaScript-drawn page) and are skipped when neither is installed.
+The 107 tests run offline in about ten seconds, against fake sites, a fake FTP server and a local bare git remote, and CI runs them on Ubuntu and Windows with Python 3.10 and 3.13. They cover byte-exact HTML editing and line endings, CSS validation, undo across saves, imports (link rewriting, redirects, page limits), uploads (zip-slip, broken zips), every publish target (backup, rollback, secret blocking, SFTP batch commands), the token, cookie and host checks, the launcher, and translation coverage. Three of them drive Edge or Chrome (the in-page editor, thumbnails, importing a JavaScript-drawn page) and are skipped when neither is installed.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 

@@ -113,8 +113,10 @@ def _app_browser() -> str | None:
         candidates = [f"{root}/Applications/{app}.app/Contents/MacOS/{app}"
                       for root in ("", os.path.expanduser("~"))
                       for app in ("Microsoft Edge", "Google Chrome", "Chromium")] if sys.platform == "darwin" else []
-    candidates += [shutil.which(n) or "" for n in ("msedge", "microsoft-edge", "google-chrome", "google-chrome-stable",
-                                                   "chromium", "chromium-browser")]
+    # Chrome and Chromium before Edge on the command path: Edge for Linux is the rare one, and its
+    # headless mode does not start on GitHub's Ubuntu runners, where Chrome does
+    candidates += [shutil.which(n) or "" for n in ("google-chrome", "google-chrome-stable", "chromium",
+                                                   "chromium-browser", "msedge", "microsoft-edge")]
     return next((c for c in candidates if c and os.path.isfile(c)), None)
 
 
