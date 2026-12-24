@@ -181,6 +181,7 @@ class AppRoutes(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.srv.shutdown()
+        cls.srv.server_close()
 
     def req(self, method, path, body=None, token=False, cookie=False, host=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
@@ -195,7 +196,10 @@ class AppRoutes(unittest.TestCase):
             h["Content-Type"] = "application/json"
         c.request(method, path, body=data, headers=h)
         r = c.getresponse()
-        return r.status, r.read(), dict(r.getheaders())
+        try:
+            return r.status, r.read(), dict(r.getheaders())
+        finally:
+            c.close()
 
     def test_ping_is_public_but_nothing_else(self):
         self.assertEqual(json.loads(self.req("GET", "/api/ping")[1]), {"app": "site-editor"})

@@ -233,6 +233,7 @@ class BridgeInBrowser(unittest.TestCase):
     def tearDownClass(cls):
         cls.browser.close()
         cls.srv.shutdown()
+        cls.srv.server_close()
 
     def run_in_editor(self, script: str) -> dict:
         """Open the project in the editor, wait for the page's bridge, run `script` (an async

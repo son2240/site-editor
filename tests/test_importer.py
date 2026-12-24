@@ -85,6 +85,7 @@ class Import(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.site.srv.shutdown()
+        cls.site.srv.server_close()
 
     def setUp(self):
         shutil.rmtree(credstore.HOME, ignore_errors=True)
@@ -163,6 +164,7 @@ class Import(unittest.TestCase):
         finally:
             _Quiet.redirects.clear()
             other.shutdown()
+            other.server_close()
         self.assertEqual(_Other.hits, [])  # no request ever reached the other host
         self.assertFalse((root / "about" / "index.html").exists())
         self.assertTrue(any("다른 사이트로 넘어가는" in m for m in logs))

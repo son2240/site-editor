@@ -141,6 +141,7 @@ class LiveCheck(unittest.TestCase):
             out = targets.verify_urls(url, www, ["a b.html", "메뉴.html"], log=lambda s: None, wait_sec=0)
         finally:
             srv.shutdown()
+            srv.server_close()
         self.assertEqual([v["match"] for v in out], [True, True])  # each one checked, even with no time left
         self.assertEqual(out[0]["url"], url + "a%20b.html")
 
