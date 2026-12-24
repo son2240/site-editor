@@ -102,9 +102,17 @@ class EditorTest(unittest.TestCase):
             self.ed.upload("evil.png", base64.b64encode(b"<script>").decode())
         with self.assertRaises(ValueError):
             self.ed.upload("page.svg", base64.b64encode(b"<svg/>").decode())
+        with self.assertRaises(ValueError):  # RIFF, but a WAV file, not a WEBP image
+            self.ed.upload("sound.webp", base64.b64encode(b"RIFF\x10\0\0\0WAVEfmt ").decode())
         r1 = self.ed.upload("My Photo!.png", base64.b64encode(PNG).decode())
         r2 = self.ed.upload("My Photo!.png", base64.b64encode(PNG).decode())
         self.assertEqual((r1["path"], r2["path"]), ("assets/img/My-Photo.png", "assets/img/My-Photo-1.png"))
+
+    def test_git_folder_without_a_remote_lists_no_targets(self):
+        lone = Path(tempfile.mkdtemp(prefix="site-editor-lone-"))
+        (lone / "index.html").write_text("<p>x</p>\n", encoding="utf-8")
+        git(lone, "init", "-q")
+        self.assertEqual(editor.Editor(lone, history_dir=lone / "h").targets(), [])  # used to fail: no 'origin'
 
     def test_file_editing_and_discard(self):
         self.ed.write_file("index.html", "<p>changed</p>\n")

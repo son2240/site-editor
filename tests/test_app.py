@@ -115,6 +115,16 @@ class ProjectList(unittest.TestCase):
         self.assertEqual(zipfile.ZipFile(io.BytesIO(data)).namelist(), ["index.html"])
 
 
+class History(unittest.TestCase):
+    def test_sites_with_the_same_folder_name_keep_separate_histories(self):
+        hist = Path(tempfile.mkdtemp(prefix="se-hist-"))
+        a, b = make_folder("site"), make_folder("site")
+        ed_a, ed_b = editor.Editor(a, history_dir=hist), editor.Editor(b, history_dir=hist)
+        ed_a.write_file("index.html", "<p>a</p>")
+        self.assertEqual(len(ed_a.list_history()), 1)
+        self.assertEqual(ed_b.list_history(), [])  # b must never offer (or restore) a's snapshots
+
+
 class UndoAcrossSaves(unittest.TestCase):
     def test_restore_many_undoes_a_save(self):
         site = make_folder()
@@ -209,6 +219,41 @@ class AppRoutes(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(h["Content-Type"], "application/zip")
         self.assertIn("index.html", zipfile.ZipFile(io.BytesIO(body)).namelist())
+
+    def test_errors_are_answered_not_dropped(self):
+        st, body, _ = self.req("POST", "/not-an-api", {}, token=True)
+        self.assertEqual(st, 404)  # used to leave the request hanging
+        st, body, _ = self.req("POST", f"/api/p/{self.pid}/save", {"rules": "not a list"}, token=True)
+        self.assertEqual(st, 500)  # used to drop the connection
+        self.assertIn("internal error", json.loads(body)["error"])
+
+    def test_project_whose_folder_is_gone(self):
+        src = make_folder("gone")
+        pid = projects.add_folder(src)["id"]
+        shutil.rmtree(src)
+        st, body, _ = self.req("GET", f"/api/p/{pid}/pages", token=True)
+        self.assertEqual(st, 400)
+        self.assertIn("folder not found", json.loads(body)["error"])
+        self.assertEqual(self.req("GET", f"/p/{pid}/design/index.html", cookie=True)[0], 404)
+        projects.remove(pid)
+
+    def test_project_name_is_escaped_in_the_page(self):
+        projects.rename(self.pid, "R&D site")
+        try:
+            body = self.req("GET", f"/p/{self.pid}/", cookie=True)[1]
+            self.assertIn(b">R&amp;D site</span>", body)
+        finally:
+            projects.rename(self.pid, "site")
+
+    def test_file_names_with_percent_signs(self):
+        src = make_folder("percent")
+        (src / "a%20b.html").write_text("<p>literal name</p>", encoding="utf-8")
+        pid = projects.add_folder(src)["id"]
+        st, body, _ = self.req("GET", f"/p/{pid}/site/a%2520b.html", cookie=True)
+        self.assertEqual((st, body), (200, b"<p>literal name</p>"))  # decoded once, not twice
+        st, body, _ = self.req("GET", f"/api/p/{pid}/file?path=a%2520b.html", token=True)
+        self.assertEqual(json.loads(body)["text"], "<p>literal name</p>")
+        projects.remove(pid)
 
     def test_settings_work_where_there_are_no_windows_shortcuts(self):
         with mock.patch.object(launcher, "shortcuts_supported", return_value=False):  # macOS / Linux

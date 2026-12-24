@@ -13,13 +13,15 @@ to the project's own targets (GitHub Pages / SFTP / FTP(S) / folder) after revie
 
 Safety: binds to 127.0.0.1, checks Host, pages need the session cookie (SameSite=Strict,
 set from the launcher's one-time URL token), every API call needs the token header.
-Passwords go straight to the OS credential store and never come back to the browser.
+Passwords go straight to the credential store (credstore.py) and never come back to the
+browser.
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import difflib
+import hashlib
 import json
 import mimetypes
 import re
@@ -29,6 +31,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from html import escape as html_escape
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -57,10 +60,12 @@ class Editor:
     def __init__(self, site: Path, data_file: str = "content.js", history_dir: Path | None = None):
         self.site = site.resolve()
         if not self.site.is_dir():
-            raise SystemExit(f"{self.site} is not a folder")
+            raise FileNotFoundError(f"folder not found: {self.site}")
         self.is_git = (self.site / ".git").exists()
         self.data_file = data_file
-        self.history = (history_dir or HERE / ".history") / self.site.name
+        # one history folder per site: two sites with the same folder name never share snapshots
+        key = hashlib.sha1(str(self.site).encode("utf-8")).hexdigest()[:8]
+        self.history = (history_dir or credstore.HOME / "history") / f"{self.site.name}-{key}"
         self.jobs: dict = {"state": "idle", "log": []}
         self.draft: str | None = None              # unsaved data file text (preview only)
         self.draft_html: dict[str, list] = {}      # unsaved HTML edits per page (preview only)
@@ -68,7 +73,8 @@ class Editor:
 
     # -- paths -------------------------------------------------------------
     def resolve(self, rel: str) -> Path:
-        p = (self.site / unquote(rel).lstrip("/")).resolve()
+        """`rel` is already decoded (callers unquote URL paths once), so "a%20b.html" is a real name."""
+        p = (self.site / rel.lstrip("/")).resolve()
         if p != self.site and self.site not in p.parents:
             raise PermissionError("path outside the site")
         if ".git" in p.relative_to(self.site).parts:
@@ -273,7 +279,7 @@ class Editor:
         if len(data) > MAX_UPLOAD:
             raise ValueError("image is larger than 3 MB")
         stem, ext = Path(name).stem, Path(name).suffix.lower()
-        if ext not in IMAGE_EXT or not data.startswith(IMAGE_EXT[ext]):
+        if ext not in IMAGE_EXT or not data.startswith(IMAGE_EXT[ext]) or (ext == ".webp" and data[8:12] != b"WEBP"):
             raise ValueError("only real PNG, JPG, GIF or WEBP images are accepted")
         stem = SAFE_NAME.sub("-", stem).strip("-.")[:60] or "image"
         folder = self.resolve("assets/img")
@@ -288,10 +294,14 @@ class Editor:
     def targets(self) -> list[dict]:
         items = targets.for_site(self.site)
         if self.is_git and not any(t["type"] == "git" for t in items):
-            info = deploy.repo_info(self.site)
-            targets.save(self.site, {"type": "git", "name": "GitHub Pages" if info["owner"] else "git push",
-                                     "site_url": info["site_url"] or ""})
-            items = targets.for_site(self.site)
+            try:
+                info = deploy.repo_info(self.site)
+            except deploy.DeployError:
+                info = None  # a repository without a remote (origin): nothing to push to yet
+            if info:
+                targets.save(self.site, {"type": "git", "name": "GitHub Pages" if info["owner"] else "git push",
+                                         "site_url": info["site_url"] or ""})
+                items = targets.for_site(self.site)
         return [targets.public(t) for t in items]
 
     def target(self, tid: str) -> dict:
@@ -417,8 +427,8 @@ def make_handler(app: App):
 
         def _body_bytes(self, limit=MAX_BODY) -> bytes:
             n = int(self.headers.get("Content-Length") or 0)
-            if n > limit:
-                raise ValueError("request too large")
+            if n < 0 or n > limit:
+                raise ValueError("request too large" if n > 0 else "bad Content-Length")
             return self.rfile.read(n) if n else b""
 
         def _body(self) -> dict:
@@ -426,11 +436,21 @@ def make_handler(app: App):
 
         def _page(self, name: str, base: str = "", title: str = ""):
             html = (static / name).read_text(encoding="utf-8")
-            html = html.replace("__TOKEN__", token).replace("__BASE__", base).replace("__SITE__", title)
+            html = html.replace("__TOKEN__", token).replace("__BASE__", base).replace("__SITE__", html_escape(title))
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {"Content-Security-Policy": csp})
 
         # -- GET ---------------------------------------------------------------
         def do_GET(self):
+            try:
+                self._get()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the browser went away
+            except (projects.ProjectError, OSError):  # unknown project, or its folder is gone
+                self._send(404, b"not found", "text/plain")
+            except Exception as e:  # noqa: BLE001 - answer instead of dropping the connection
+                self._send(500, f"internal error ({type(e).__name__})".encode(), "text/plain")
+
+        def _get(self):
             if not self._host_ok():
                 return
             u = urlparse(self.path)
@@ -529,7 +549,9 @@ def make_handler(app: App):
             if not self._host_ok():
                 return
             u = urlparse(self.path)
-            if not u.path.startswith("/api/") or not self._api_ok():
+            if not u.path.startswith("/api/"):
+                return self._send(404, b"not found", "text/plain")
+            if not self._api_ok():
                 return
             self._api("POST", u.path, {k: v[0] for k, v in parse_qs(u.query).items()})
 
@@ -543,6 +565,8 @@ def make_handler(app: App):
                     htmlmap.EditError, styles.StyleError, targets.TargetError, projects.ProjectError,
                     importer.ImportError_) as e:
                 return self._json({"error": str(e)}, 400)
+            except Exception as e:  # noqa: BLE001 - a bug or an odd request: answer with JSON, keep serving
+                return self._json({"error": f"internal error ({type(e).__name__}: {e})"}, 500)
 
         def _home_api(self, method, path, q):
             if method == "GET":
