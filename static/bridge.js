@@ -450,6 +450,7 @@
         (!e.shiftKey && /^(H[1-6]|SPAN|A|B|STRONG|LABEL|BUTTON)$/.test(editing.tagName)));
       if (e.key === "Escape") { e.preventDefault(); finishEdit(false); }
       else if (done) { e.preventDefault(); finishEdit(true); }
+      else if (e.key === "Enter" && editing.hasAttribute("data-se-path")) { e.preventDefault(); document.execCommand("insertLineBreak"); } // <br>, not the <div> a browser makes: texts from the data file keep only inline tags
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? SE.redo() : SE.undo(); }

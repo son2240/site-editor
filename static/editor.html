@@ -294,13 +294,13 @@ function mergeRule(selector, props) {
 }
 
 // ---------- drafts (preview only) ----------
-function sendDraft({ data = true, html = true, reload = false } = {}) {
+function sendDraft({ data = true, html = true, reload = false, reselect } = {}) {
   clearTimeout(draftTimer);
   draftTimer = setTimeout(async () => {
     const body = { data: data && S.contentAvailable ? S.data : "keep" };
     if (html) body.html = { page, edits: S.html };
     try { await api("/api/draft", body); } catch (e) { toast(e.message); }
-    if (reload) reloadFrame();
+    if (reload) reloadFrame(reselect);
   }, reload ? 0 : 300);
 }
 function reloadFrame(reselect) {
@@ -341,8 +341,7 @@ window.SE = {
     pushUndo();
     arr.splice(to, 0, arr.splice(from, 1)[0]);
     updateButtons(); renderContent();
-    sendDraft({ html: false, reload: true });
-    pendingReselect = `[data-se-list="${list}"][data-se-index="${to}"]`;
+    sendDraft({ html: false, reload: true, reselect: `[data-se-list="${list}"][data-se-index="${to}"]` });
     toast("순서를 바꿨습니다");
   },
   moveElement(id, target, where) {

@@ -63,7 +63,10 @@ The first release.
 - **Editor:** finishing in-place text editing with Ctrl+Enter threw an error. The
   publish dialog showed "null" when there was nothing to undo, and English labels for
   changed/deleted files read "Edit"/"Delete". A new blank site is in English for English
-  users.
+  users. Pressing the down arrow twice moved a list item back to where it had been, because
+  the wrong item was selected after the first move. Enter inside a text from the data file
+  was stored as a `<div>`, which many sites drop and so glue the words together; it is now
+  stored as a `<br>`.
 - **Server:** unexpected errors answer with JSON instead of dropping the connection;
   POSTs to unknown paths no longer hang; a project whose folder disappeared answers
   "folder not found"; file names containing `%` open; a git folder without a remote no
