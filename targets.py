@@ -464,9 +464,9 @@ def run_deploy(t: dict, message: str, change_id: str, log=print) -> dict:
     meta = {"at": stamp, "message": message, "added": [], "replaced": [], "deleted": [], "manifest_before": before}
     log(f"connect: {_where(t)}")
     with transport(t) as tr:
-        wanted = [f["path"] for f in r["files"]  # 1. back up what is on the server now
-                  if f["status"] in ("modified", "deleted") or (f["status"] == "added" and not before)]
-        got = _fetch_all(tr, [(p, bdir / "files" / p) for p in wanted])
+        # 1. back up what the server has under every name that changes. A file that is new here can
+        #    exist there too (put there by hand or by another tool): never replace it without a copy.
+        got = _fetch_all(tr, [(f["path"], bdir / "files" / f["path"]) for f in r["files"]])
         for f in r["files"]:
             if f["path"] in got:
                 meta["replaced" if f["status"] != "deleted" else "deleted"].append(f["path"])

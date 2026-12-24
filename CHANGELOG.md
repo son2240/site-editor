@@ -6,7 +6,7 @@ All notable changes to this project are listed here. The format follows
 
 ## [0.1.0] - 2026-12-24
 
-The first tagged release.
+The first release.
 
 ### What it is
 
@@ -52,6 +52,9 @@ The first tagged release.
   build.
 - **Undo last publish (git)** is refused when nothing was ever pushed (it reverted and
   published the user's own last commit).
+- **Backups:** from the second publish on, a new file with the same name as a file already on
+  the server replaced it without a backup, and "Undo last publish" then deleted it. Every name
+  that changes is now looked up on the server and backed up first.
 - **Saving:** CRLF line endings are kept (a single edit used to rewrite every line of a
   Windows file); pages in subfolders link `../site-editor.css` (design changes never
   showed on them); pages without `</head>` no longer get the link in front of the

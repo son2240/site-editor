@@ -12,7 +12,7 @@ floating toolbar), Content form, Files, History; autosave with undo across saves
 to the project's own targets (GitHub Pages / SFTP / FTP(S) / folder) after review.
 
 Safety: binds to 127.0.0.1, checks Host, pages need the session cookie (SameSite=Strict,
-set from the launcher's one-time URL token), every API call needs the token header.
+set from the launcher's URL token, new on every run), every API call needs the token header.
 Passwords go straight to the credential store (credstore.py) and never come back to the
 browser.
 """

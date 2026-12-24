@@ -124,6 +124,15 @@ class FolderPipeline(unittest.TestCase):
         with self.assertRaises(targets.TargetError):
             targets.rollback(self.t, log=lambda s: None)
 
+    def test_a_new_file_never_replaces_a_server_file_without_a_backup(self):
+        self.deploy()
+        (self.site / "keep.txt").write_text("ours now\n", encoding="utf-8")  # the server has its own keep.txt
+        self.deploy()
+        self.assertEqual((self.dest / "keep.txt").read_text(encoding="utf-8"), "ours now\n")
+        targets.rollback(self.t, log=lambda s: None)
+        self.assertEqual((self.dest / "keep.txt").read_text(encoding="utf-8"), "not ours\n")
+        self.assertEqual([f["path"] for f in targets.review(self.t)["files"]], ["keep.txt"])  # still to publish
+
     def test_reviewed_change_is_enforced_and_secrets_block(self):
         r = targets.review(self.t)
         (self.site / "index.html").write_text("<h1>changed after review</h1>\n", encoding="utf-8")
