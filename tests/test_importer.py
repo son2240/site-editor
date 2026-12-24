@@ -56,8 +56,25 @@ class FakeSite:
 
 
 class _Quiet(SimpleHTTPRequestHandler):
+    redirects: dict = {}   # path -> absolute URL to redirect to
+    hits: list = []        # paths requested (for the "other host" server)
+
     def log_message(self, *a):
         pass
+
+    def do_GET(self):
+        self.hits.append(self.path)
+        if self.path in self.redirects:
+            self.send_response(302)
+            self.send_header("Location", self.redirects[self.path])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        super().do_GET()
+
+
+class _Other(_Quiet):
+    redirects, hits = {}, []
 
 
 class Import(unittest.TestCase):
@@ -125,6 +142,31 @@ class Import(unittest.TestCase):
         with self.assertRaises(importer.ImportError_):  # nothing listens there
             importer.import_site("http://127.0.0.1:1/", log=lambda s: None)
 
+    def test_start_address_that_redirects_to_another_host_name(self):
+        port = self.site.srv.server_address[1]
+        _Quiet.redirects["/moved"] = f"http://localhost:{port}/"  # like example.com -> www.example.com
+        try:
+            p = importer.import_site(f"http://127.0.0.1:{port}/moved", "Moved", log=lambda s: None)
+        finally:
+            _Quiet.redirects.clear()
+        root = Path(p["path"])
+        self.assertTrue((root / "index.html").exists())
+        self.assertTrue((root / "about" / "index.html").exists())  # links on the new host are the same site
+
+    def test_redirects_never_leave_the_site(self):
+        other = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Other, directory=str(self.site.root)))
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        away = f"http://127.0.0.1:{other.server_address[1]}"
+        _Quiet.redirects.update({"/about": away + "/private", "/img/logo.png": away + "/router.png"})
+        try:
+            root, _, logs = self.run_import()
+        finally:
+            _Quiet.redirects.clear()
+            other.shutdown()
+        self.assertEqual(_Other.hits, [])  # no request ever reached the other host
+        self.assertFalse((root / "about" / "index.html").exists())
+        self.assertTrue(any("다른 사이트로 넘어가는" in m for m in logs))
+
     def test_local_path_mapping(self):
         lp = importer.local_path
         self.assertEqual(lp("https://a.com/", True), "index.html")
@@ -132,6 +174,9 @@ class Import(unittest.TestCase):
         self.assertNotIn("..", lp("https://a.com/x/../../etc/passwd", False))
         self.assertEqual(lp("https://a.com/a:b*c.png", False), "a_b_c.png")
         self.assertTrue(lp("https://a.com/s.css?v=1", False).startswith("s-"))
+        self.assertEqual(lp("https://a.com/con.html", True), "_con.html")  # Windows device names
+        self.assertEqual(lp("https://a.com/aux/", True), "_aux/index.html")
+        self.assertEqual(lp("https://a.com/console.css", False), "console.css")
 
     @unittest.skipUnless(launcher._app_browser(), "needs Edge or Chrome")
     def test_rendered_mode_saves_the_drawn_page_without_scripts(self):

@@ -1,7 +1,10 @@
 """Import a live website by URL into an editable project ("링크로 가져오기").
 
 What it does:
-  1. Crawl pages of the same site (same host), breadth first, up to `max_pages`.
+  1. Crawl pages of the same site (same host), breadth first, up to `max_pages`. If the start
+     address redirects (example.com -> www.example.com), the site it lands on is imported.
+     Every other request, redirects included, stays on that site: a page cannot send the
+     importer to other hosts (such as services on this PC or the local network).
   2. Download every same-site asset they use: CSS, JS, images (src/srcset), video/audio,
      fonts and images referenced from CSS (url(), @import), favicons.
   3. Save them under matching paths ("/about/" -> about/index.html, "/a/b.css" -> a/b.css)
@@ -39,6 +42,7 @@ FILE_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".mp4", ".
 SKIP_SCHEMES = ("mailto:", "tel:", "javascript:", "data:", "#", "sms:", "blob:")
 URL_ATTRS = ("href", "src", "poster", "data-src", "data-background", "action")
 WIN_BAD = re.compile(r'[<>:"\\|?*\x00-\x1f]')
+WIN_RESERVED = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", re.I)  # device names on Windows, even with an extension
 
 
 class ImportError_(RuntimeError):
@@ -58,10 +62,27 @@ def normalize(url: str) -> str:
     return urldefrag(url)[0]
 
 
-def fetch(url: str, timeout: float = 20) -> tuple[str, str, bytes]:
+def _web(url: str) -> bool:
+    return urlparse(url).scheme in ("http", "https")
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only where `allow(url)` says the import may go."""
+
+    def __init__(self, allow):
+        super().__init__()
+        self.allow = allow
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not self.allow(newurl):
+            raise ImportError_(f"다른 사이트로 넘어가는 주소라서 받지 않았습니다: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch(url: str, timeout: float = 20, allow=_web) -> tuple[str, str, bytes]:
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.build_opener(_Redirects(allow)).open(req, timeout=timeout) as r:
             data = r.read(MAX_FILE + 1)
             if len(data) > MAX_FILE:
                 raise ImportError_(f"파일이 너무 큽니다: {url}")
@@ -97,6 +118,7 @@ def local_path(url: str, html: bool) -> str:
     elif html and posixpath.splitext(path)[1].lower() not in (".html", ".htm"):
         path += "/index.html"  # "/about" -> about/index.html, so "/about" links keep working on static hosts
     parts = [WIN_BAD.sub("_", p).strip(" .") or "_" for p in path.strip("/").split("/") if p not in ("", ".", "..")]
+    parts = ["_" + p if WIN_RESERVED.match(p) else p for p in parts]  # "con.html" cannot be a file on Windows
     rel = "/".join(parts) or "index.html"
     if u.query:  # style.css?v=3 -> style-<hash>.css (keeps versions apart, valid file name)
         stem, ext = posixpath.splitext(rel)
@@ -158,7 +180,7 @@ def css_refs(css: str) -> list[str]:
 class Site:
     def __init__(self, start: str, max_pages: int, rendered: bool, log):
         self.start = start
-        self.host = urlparse(start).netloc.lower()
+        self.hosts = {urlparse(start).netloc.lower()}   # the start host, and where it redirects
         self.max_pages, self.rendered, self.log = max_pages, rendered, log
         self.files: dict[str, tuple[str, bytes]] = {}    # local rel -> (url, data)
         self.url_to_local: dict[str, str] = {}          # absolute url (no fragment) -> local rel
@@ -168,7 +190,15 @@ class Site:
 
     def same_site(self, url: str) -> bool:
         u = urlparse(url)
-        return u.scheme in ("http", "https") and u.netloc.lower() == self.host
+        return u.scheme in ("http", "https") and u.netloc.lower() in self.hosts
+
+    def _adopt(self, final: str) -> None:
+        """The start address moved (example.com -> www.example.com): import the site it moved
+        to, and count both host names as the same site."""
+        host = urlparse(final).netloc.lower()
+        if _web(final) and host not in self.hosts:
+            self.hosts.add(host)
+            self.log(f"주소가 바뀌었습니다: {final}")
 
     def resolve(self, ref: str, base: str) -> str | None:
         ref = ref.strip()
@@ -189,18 +219,22 @@ class Site:
         self.url_to_local[url] = self.url_to_local[final] = rel
         return rel
 
-    def get_page(self, url: str) -> tuple[str, str, bytes] | None:
+    def get_page(self, url: str, first: bool = False) -> tuple[str, str, bytes] | None:
         if self.rendered:
             from cdp import Browser
             if self.browser is None:
                 self.browser = Browser()
             r = self.browser.render(url)
+            if first:
+                self._adopt(r["url"])
             html = re.sub(r"<script\b(?![^>]*application/ld\+json)[^>]*>.*?</script\s*>", "", r["html"], flags=re.S | re.I)
             for res in r.get("resources") or []:
                 if self.same_site(res):
                     self._asset_queue.append((res, url))
             return r["url"], "text/html; charset=utf-8", html.encode("utf-8")
-        final, ctype, data = fetch(url)
+        final, ctype, data = fetch(url, allow=_web if first else self.same_site)
+        if first:
+            self._adopt(final)
         if not is_html(ctype, data):
             return None
         return final, ctype, data
@@ -213,7 +247,7 @@ class Site:
             while queue and pages_done < self.max_pages:
                 url = queue.popleft()
                 try:
-                    got = self.get_page(url)
+                    got = self.get_page(url, first=url == self.start)
                 except ImportError_ as e:
                     self.log(f"건너뜀 {e}")
                     continue
@@ -260,7 +294,7 @@ class Site:
                 continue
             done.add(url)
             try:
-                final, ctype, data = fetch(url)
+                final, ctype, data = fetch(url, allow=self.same_site)
             except ImportError_ as e:
                 self.log(f"건너뜀 {e}")
                 continue
