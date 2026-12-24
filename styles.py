@@ -15,7 +15,7 @@ import re
 FILE = "site-editor.css"
 LINK = f'<link rel="stylesheet" href="{FILE}" data-site-editor>'
 MOBILE_QUERY = "(max-width: 720px)"
-HEADER = ("/* site-editor.css: written by the site editor (projects/site_editor).\n"
+HEADER = ("/* site-editor.css: written by the site editor (https://github.com/son2240/site-editor).\n"
           "   Safe to edit by hand; delete this file and its <link> to undo all visual changes. */\n")
 ALLOWED_PROPS = {
     "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align",

@@ -109,6 +109,11 @@ class Styles(unittest.TestCase):
         self.assertEqual(len(w), 2)
         self.assertEqual(styles.warnings(self.RULES), [])
 
+    def test_generated_file_names_the_public_project(self):
+        css = styles.render(self.RULES)
+        self.assertTrue(css.startswith("/* site-editor.css: written by the site editor (https://github.com/son2240/site-editor).\n"))
+        self.assertNotIn("projects/", css)  # no local folder names in files written into people's sites
+
     def test_link_is_added_once(self):
         once = styles.ensure_link(PAGE)
         self.assertEqual(styles.ensure_link(once), once)

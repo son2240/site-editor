@@ -11,7 +11,7 @@ import re
 
 ASSIGN_RE = re.compile(r"^\s*window\.(?P<name>[A-Za-z_$][\w$]*)\s*=\s*", re.M)  # at line start, not in a comment
 HEADER = """// =====================================================================
-//  Site content. Edit it with the site editor (projects/site_editor),
+//  Site content. Edit it with the site editor (https://github.com/son2240/site-editor),
 //  or by hand: it is plain JSON after `window.SITE =`.
 //  Text is written as { "ko": "...", "en": "..." } for both languages.
 //  Sections whose list is empty ([]) are hidden on the site.

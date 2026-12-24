@@ -55,6 +55,11 @@ class JsData(unittest.TestCase):
         name, d = jsdata.parse(SAMPLE)
         self.assertEqual(jsdata.parse(jsdata.dump(name, d)), (name, d))
 
+    def test_header_names_the_public_project(self):
+        text = jsdata.dump("SITE", {"a": 1})
+        self.assertIn("(https://github.com/son2240/site-editor)", text.splitlines()[1])
+        self.assertNotIn("projects/", text)  # no local folder names in files written into people's sites
+
     def test_rejects_code(self):
         with self.assertRaises(jsdata.DataError):
             jsdata.parse("window.SITE = { a: alert(1) };")
