@@ -493,8 +493,7 @@ def run_deploy(t: dict, message: str, change_id: str, log=print) -> dict:
     (state / "manifest.json").write_text(json.dumps(now, indent=1), encoding="utf-8")
     result = {"ok": True, "site_url": t.get("site_url"), "verified": [], "backup": stamp}
     if t.get("site_url"):  # 4. check the live site
-        paths = [f["path"] for f in r["files"] if f["status"] != "deleted"][:8]
-        result["verified"] = verify_urls(t["site_url"], site, paths, log)
+        result["verified"] = verify_urls(t["site_url"], site, deploy.uploaded(r), log)
         result["ok"] = all(v["match"] for v in result["verified"])
     log("done" if result["ok"] else "uploaded, but the live site does not match yet (cache?)")
     return result
@@ -508,17 +507,9 @@ def _fetch_all(tr, items: list[tuple[str, Path]]) -> set[str]:
 
 
 def verify_urls(site_url: str, site: Path, paths: list[str], log, wait_sec: int = 90) -> list[dict]:
-    out, deadline = [], time.time() + wait_sec
-    for p in paths:
-        want, url = (site / p).read_bytes(), deploy.live_url(site_url, p)
-        while True:  # every file is checked at least once, even after the deadline
-            match = deploy.same_bytes(f"{url}?v={int(time.time())}", want)
-            if match or time.time() >= deadline:
-                break
-            time.sleep(4)
-        log(f"live {'OK ' if match else 'DIFF'} {p}")
-        out.append({"path": p, "url": url, "match": match})
-    return out
+    """Compare the changed files on the live site with the local ones."""
+    items = [(p, deploy.live_url(site_url, p), (site / p).read_bytes) for p in paths]
+    return deploy.compare_live(items, log, wait_sec, pause=4)
 
 
 def rollback(t: dict, log=print) -> dict:

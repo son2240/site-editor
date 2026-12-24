@@ -47,8 +47,9 @@ The first tagged release.
   Discord webhooks, AWS secret keys, Google OAuth secrets and common credential files
   (`id_ed25519`, `.npmrc`, `.netrc`, `.aws/credentials`, service-account JSON...).
 - **Live check:** paths with spaces or non-ASCII names crashed the job after a successful
-  upload; every changed file is now checked at least once. GitHub Pages: no more
-  five-minute wait when `gh` cannot see the build.
+  upload, and only the first eight changed files were compared. Now every changed file
+  is, eight at a time. GitHub Pages: no more five-minute wait when `gh` cannot see the
+  build.
 - **Undo last publish (git)** is refused when nothing was ever pushed (it reverted and
   published the user's own last commit).
 - **Saving:** CRLF line endings are kept (a single edit used to rewrite every line of a

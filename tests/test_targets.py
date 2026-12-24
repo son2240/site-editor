@@ -8,9 +8,11 @@ import unittest
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 import _env  # noqa: F401
 import credstore
+import deploy
 import targets
 
 
@@ -88,6 +90,17 @@ class FolderPipeline(unittest.TestCase):
         self.assertTrue((self.dest / "keep.txt").exists())  # files we never deployed are left alone
         self.assertEqual(targets.review(self.t)["files"], [])
 
+    def test_every_uploaded_file_is_checked_on_the_live_site(self):
+        for i in range(12):
+            (self.site / f"p{i:02}.html").write_text(f"page {i}\n", encoding="utf-8")
+        t = dict(self.t, site_url="http://site.invalid/")
+        r = targets.review(t)
+        with mock.patch.object(deploy, "same_bytes", return_value=True) as fetched:
+            out = targets.run_deploy(t, "msg", r["change_id"], log=lambda s: None)
+        self.assertTrue(out["ok"])
+        self.assertEqual([v["path"] for v in out["verified"]], [f["path"] for f in r["files"]])
+        self.assertEqual(fetched.call_count, 14)
+
     def test_second_deploy_shows_a_diff_and_rollback_restores(self):
         self.deploy()
         (self.site / "index.html").write_text("<h1>v2</h1>\n", encoding="utf-8")
@@ -130,20 +143,36 @@ class _Quiet(SimpleHTTPRequestHandler):
 
 
 class LiveCheck(unittest.TestCase):
-    def test_names_with_spaces_and_korean_letters_are_checked(self):
-        www = Path(tempfile.mkdtemp(prefix="tgt-www-"))
-        for name in ("a b.html", "메뉴.html"):
-            (www / name).write_text(name, encoding="utf-8")
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Quiet, directory=str(www)))
+    def setUp(self):
+        self.www = Path(tempfile.mkdtemp(prefix="tgt-www-"))
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Quiet, directory=str(self.www)))
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        try:
-            url = f"http://127.0.0.1:{srv.server_address[1]}/"
-            out = targets.verify_urls(url, www, ["a b.html", "메뉴.html"], log=lambda s: None, wait_sec=0)
-        finally:
-            srv.shutdown()
-            srv.server_close()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.url = f"http://127.0.0.1:{srv.server_address[1]}/"
+
+    def test_names_with_spaces_and_korean_letters_are_checked(self):
+        for name in ("a b.html", "메뉴.html"):
+            (self.www / name).write_text(name, encoding="utf-8")
+        out = targets.verify_urls(self.url, self.www, ["a b.html", "메뉴.html"], log=lambda s: None, wait_sec=0)
         self.assertEqual([v["match"] for v in out], [True, True])  # each one checked, even with no time left
-        self.assertEqual(out[0]["url"], url + "a%20b.html")
+        self.assertEqual(out[0]["url"], self.url + "a%20b.html")
+
+    def test_a_stale_file_is_reported_wherever_it_is_in_the_list(self):
+        site, names = make_site(), [f"p{i:02}.html" for i in range(12)]
+        for name in names:
+            (site / name).write_text(name, encoding="utf-8")
+            (self.www / name).write_text(name, encoding="utf-8")
+        (self.www / names[-1]).write_text("the old page", encoding="utf-8")
+        shutil.rmtree(site / ".git")  # make_site() puts a stand-in there
+        deploy.git(site, "init", "-q")
+        deploy.git(site, "add", "-A")
+        deploy.git(site, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x")
+        sha = deploy.git(site, "rev-parse", "HEAD").strip()
+        for out in (targets.verify_urls(self.url, site, names, log=lambda s: None, wait_sec=0),
+                    deploy.verify_live(site, self.url, sha, names, lambda s: None, wait_sec=0)):
+            self.assertEqual([v["path"] for v in out], names)  # in order, none left out
+            self.assertEqual([v["path"] for v in out if not v["match"]], names[-1:])
 
 
 class FakeFTP:

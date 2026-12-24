@@ -23,6 +23,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SECRET_PATTERNS = [
@@ -178,8 +179,7 @@ def deploy(site: Path, message: str, change_id: str, log=print, wait_sec: int = 
     if info["owner"] and shutil.which("gh"):
         result["pages_build"] = wait_for_pages(info["owner"], info["repo"], sha, log, wait_sec)
     if info["site_url"]:
-        servable = [f["path"] for f in r["files"] if f["status"] != "deleted"][:8]
-        result["verified"] = verify_live(site, info["site_url"], sha, servable, log, wait_sec)
+        result["verified"] = verify_live(site, info["site_url"], sha, uploaded(r), log, wait_sec)
         result["ok"] = all(v["match"] for v in result["verified"]) and result["pages_build"] in (None, "built")
     log("done" if result["ok"] else "pushed, but the live site does not match yet (see details)")
     return result
@@ -225,21 +225,39 @@ def same_bytes(url: str, want: bytes, timeout: float = 15) -> bool:
         return False
 
 
-def verify_live(site: Path, site_url: str, sha: str, paths: list[str], log, wait_sec: int) -> list[dict]:
-    """Fetch each changed file from the live site until it matches the committed bytes."""
-    results = []
+def uploaded(r: dict) -> list[str]:
+    """The files of a review that should be on the live site afterwards."""
+    return [f["path"] for f in r["files"] if f["status"] != "deleted"]
+
+
+def compare_live(items: list[tuple], log, wait_sec: int, pause: float, stamp: str = "") -> list[dict]:
+    """Fetch each (path, url, read) from the live site until it holds exactly `read()`.
+
+    Eight at a time, so that publishing a whole site does not wait for one file after another.
+    Every file is checked at least once, even after the deadline."""
     deadline = time.time() + wait_sec
-    for path in paths:
-        want = subprocess.run(["git", "-C", str(site), "show", f"{sha}:{path}"], capture_output=True).stdout
-        url = live_url(site_url, path)
-        while True:  # every file is checked at least once, even after the deadline
-            match = same_bytes(f"{url}?v={sha[:7]}{int(time.time())}", want)
+
+    def check(item: tuple) -> dict:
+        path, url, read = item
+        want = read()
+        while True:
+            match = same_bytes(f"{url}?v={stamp}{int(time.time())}", want)
             if match or time.time() >= deadline:
                 break
-            time.sleep(5)
+            time.sleep(pause)
         log(f"live {'OK ' if match else 'DIFF'} {path}")
-        results.append({"path": path, "url": url, "match": match})
-    return results
+        return {"path": path, "url": url, "match": match}
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(check, items))  # in the order of `items`
+
+
+def verify_live(site: Path, site_url: str, sha: str, paths: list[str], log, wait_sec: int) -> list[dict]:
+    """Compare the changed files on the live site with the committed bytes."""
+    def committed(path: str) -> bytes:
+        return subprocess.run(["git", "-C", str(site), "show", f"{sha}:{path}"], capture_output=True).stdout
+    items = [(p, live_url(site_url, p), lambda p=p: committed(p)) for p in paths]
+    return compare_live(items, log, wait_sec, pause=5, stamp=sha[:7])
 
 
 def main(argv=None) -> int:
