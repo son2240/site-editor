@@ -1,12 +1,16 @@
-"""Where server passwords live: the OS credential store, never the repository.
+"""Where server passwords live: on this PC, outside every site folder and repository.
 
 Order of preference:
-  1. `keyring` (Windows Credential Manager, macOS Keychain, Secret Service on Linux)
-  2. a JSON file only the current user can read: ~/.site-editor/secrets.json
-     (used only if keyring is missing; reported to the UI as "file")
+  1. `keyring`, when it is installed (Windows Credential Manager, macOS Keychain,
+     Secret Service on Linux); reported to the UI as "keyring"
+  2. otherwise a JSON file only the current user can read: ~/.site-editor/secrets.json
+     (created with 0600 permissions inside a 0700 folder; reported to the UI as "file")
 
 Values are written by the user in the editor screen and read only at deploy time.
 They are never returned to the browser, printed or logged.
+
+The tool folder (~/.site-editor, or $SITE_EDITOR_HOME) also holds the session token,
+deploy backups and the version history, so private_home() keeps it to this user.
 """
 from __future__ import annotations
 
@@ -36,6 +40,28 @@ def backend() -> str:
     return "file"
 
 
+def private_home() -> Path:
+    """The tool folder, readable by this user only (on Windows the profile folder already is)."""
+    HOME.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        try:
+            os.chmod(HOME, stat.S_IRWXU)  # 0700
+        except OSError:
+            pass
+    return HOME
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write a file only this user can read. It is created 0600 from the start and swapped in
+    whole, so it is never readable by others or half-written, even for a moment."""
+    private_home()
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 def _file() -> Path:
     return HOME / "secrets.json"
 
@@ -48,13 +74,7 @@ def _read_file() -> dict:
 
 
 def _write_file(d: dict) -> None:
-    HOME.mkdir(parents=True, exist_ok=True)
-    p = _file()
-    p.write_text(json.dumps(d), encoding="utf-8")
-    try:
-        os.chmod(p, stat.S_IRUSR | stat.S_IWUSR)  # 0600 (on Windows the profile folder is already per-user)
-    except OSError:
-        pass
+    write_private(_file(), json.dumps(d))  # 0600 (on Windows the profile folder is already per-user)
 
 
 def set_secret(key: str, value: str) -> str:

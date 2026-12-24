@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import re
 import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -40,7 +42,9 @@ class DeployError(RuntimeError):
 
 
 def git(site: Path, *args: str, check: bool = True) -> str:
-    p = subprocess.run(["git", "-C", str(site), *args], capture_output=True, text=True, encoding="utf-8")
+    # core.quotepath=false: non-ASCII file names come out as themselves, not as "\353\251..." escapes
+    p = subprocess.run(["git", "-c", "core.quotepath=false", "-C", str(site), *args],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and p.returncode != 0:
         raise DeployError(f"git {' '.join(args)}: {p.stderr.strip() or p.stdout.strip()}")
     return p.stdout
@@ -75,10 +79,11 @@ def changed_files(site: Path, base: str | None = None) -> list[dict]:
     """[{path, status}]: everything that differs from `base` (the published branch), i.e.
     unpushed commits plus working-tree changes, plus untracked files (respecting .gitignore)."""
     out: dict[str, str] = {}
-    if base:
-        for line in git(site, "diff", "--name-status", "--no-renames", base, "--", ".").splitlines():
-            code, _, path = line.partition("\t")
-            out[path] = {"A": "added", "D": "deleted"}.get(code[:1], "modified")
+    if base:  # -z: "M\0path\0..." with every path exactly as on disk (no quoting of unusual names)
+        fields = git(site, "diff", "--name-status", "-z", "--no-renames", base, "--", ".").split("\0")
+        for code, path in zip(fields[0::2], fields[1::2]):
+            if path:
+                out[path] = {"A": "added", "D": "deleted"}.get(code[:1], "modified")
     for line in git(site, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames").split("\0"):
         if not line:
             continue
@@ -171,23 +176,44 @@ def deploy(site: Path, message: str, change_id: str, log=print, wait_sec: int = 
     return result
 
 
-def wait_for_pages(owner: str, repo: str, sha: str, log, wait_sec: int) -> str:
+def wait_for_pages(owner: str, repo: str, sha: str, log, wait_sec: int) -> str | None:
+    """The Pages build status of `sha` ("built", "errored", "timeout"), or None when `gh` cannot
+    tell (not signed in, no access, no Pages build API for this repository): then only the live
+    check below decides."""
     deadline, last = time.time() + wait_sec, None
     while time.time() < deadline:
         p = subprocess.run(["gh", "api", f"repos/{owner}/{repo}/pages/builds/latest"],
-                           capture_output=True, text=True, encoding="utf-8")
-        if p.returncode == 0:
-            b = json.loads(p.stdout)
-            status = b.get("status")
-            if b.get("commit") == sha and status in ("built", "errored"):
-                log(f"pages build: {status}")
-                return status
-            if status != last:
-                log(f"pages build: {status or 'waiting'}")
-                last = status
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if p.returncode != 0:
+            why = (p.stderr or p.stdout).strip().splitlines()
+            log(f"pages build: not checked ({why[0] if why else 'gh api failed'})")
+            return None
+        b = json.loads(p.stdout)
+        status = b.get("status")
+        if b.get("commit") == sha and status in ("built", "errored"):
+            log(f"pages build: {status}")
+            return status
+        if status != last:
+            log(f"pages build: {status or 'waiting'}")
+            last = status
         time.sleep(5)
     log("pages build: timed out")
     return "timeout"
+
+
+def live_url(site_url: str, path: str) -> str:
+    """URL of a site file: spaces and non-ASCII names are percent-encoded, as browsers do."""
+    return site_url + urllib.parse.quote(path.lstrip("/"))
+
+
+def same_bytes(url: str, want: bytes, timeout: float = 15) -> bool:
+    """Does the live file at `url` hold exactly `want`? Network and HTTP errors count as no."""
+    try:
+        req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read() == want
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
 
 
 def verify_live(site: Path, site_url: str, sha: str, paths: list[str], log, wait_sec: int) -> list[dict]:
@@ -196,16 +222,10 @@ def verify_live(site: Path, site_url: str, sha: str, paths: list[str], log, wait
     deadline = time.time() + wait_sec
     for path in paths:
         want = subprocess.run(["git", "-C", str(site), "show", f"{sha}:{path}"], capture_output=True).stdout
-        url = site_url + path.lstrip("/")
-        match = False
-        while time.time() < deadline:
-            try:
-                req = urllib.request.Request(f"{url}?v={sha[:7]}{int(time.time())}", headers={"Cache-Control": "no-cache"})
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    match = resp.read() == want
-            except OSError:
-                match = False
-            if match:
+        url = live_url(site_url, path)
+        while True:  # every file is checked at least once, even after the deadline
+            match = same_bytes(f"{url}?v={sha[:7]}{int(time.time())}", want)
+            if match or time.time() >= deadline:
                 break
             time.sleep(5)
         log(f"live {'OK ' if match else 'DIFF'} {path}")

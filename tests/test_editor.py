@@ -3,8 +3,10 @@ import base64
 import json
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _env  # noqa: F401,E402  (must come before the tool modules)
 import deploy  # noqa: E402
@@ -143,6 +145,25 @@ class DeployTest(unittest.TestCase):
         self.assertNotIn(fake, json.dumps(r["secrets"]))  # values are never echoed
         with self.assertRaises(deploy.DeployError):
             deploy.deploy(self.site, "x", r["change_id"], log=lambda s: None)
+
+    def test_secret_scan_sees_non_ascii_file_names(self):
+        fake = "xox" + "b-1234567890-abcdefghij"  # built at run time: the source holds no token-shaped text
+        (self.site / "비밀.txt").write_text(f"token = {fake}\n", encoding="utf-8")
+        git(self.site, "add", "-A")
+        git(self.site, "commit", "-q", "-m", "committed, not pushed")  # git would print "\353\271..." for it
+        for step in ("committed", "then edited"):
+            r = deploy.review(self.site)
+            self.assertEqual([f["path"] for f in r["files"]], ["비밀.txt"], step)
+            self.assertEqual([s["kind"] for s in r["secrets"]], ["slack token"], step)
+            (self.site / "비밀.txt").write_text(f"token = {fake} (edited)\n", encoding="utf-8")
+
+    def test_pages_wait_stops_when_gh_cannot_tell(self):
+        failed = subprocess.CompletedProcess(["gh"], 1, "", "To get started with GitHub CLI, please run:  gh auth login\n")
+        logs, start = [], time.time()
+        with mock.patch.object(deploy.subprocess, "run", return_value=failed):
+            self.assertIsNone(deploy.wait_for_pages("someone", "blog", "abc123", logs.append, wait_sec=60))
+        self.assertLess(time.time() - start, 5)  # not five minutes of polling for nothing
+        self.assertIn("gh auth login", logs[-1])
 
     def test_deploy_commits_and_pushes(self):
         (self.site / "index.html").write_text("<p>new</p>\n", encoding="utf-8")

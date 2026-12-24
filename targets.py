@@ -7,8 +7,9 @@ Types:
   folder  copy into a local or network folder (also used by the tests)
 
 Target settings (host, port, user, remote path, key file path, site URL) are kept in
-~/.site-editor/targets.json on this PC. Passwords go to the OS credential store
-(credstore.py). Nothing here is ever written into the site repository.
+~/.site-editor/targets.json on this PC. Passwords (and SSH key passphrases) go to the
+credential store (credstore.py: the OS keyring when `keyring` is installed, otherwise a
+file only this user can read). Nothing here is ever written into the site repository.
 
 File-based targets (sftp/ftp/folder) share one pipeline:
   review   compare local files with what this tool last deployed (manifest of hashes)
@@ -26,12 +27,12 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import shutil
 import ssl
 import subprocess
 import sys
 import time
-import urllib.request
 import uuid
 from pathlib import Path
 
@@ -45,6 +46,7 @@ IGNORE_FILES = re.compile(r"(^|/)(\.DS_Store|Thumbs\.db|desktop\.ini|.*\.tmp|.*~
 PUBLIC_FIELDS = ("id", "name", "type", "site", "site_url", "host", "port", "user", "remote_path",
                  "auth", "key_file", "tls", "folder", "passive")
 MAX_FILES = 5000
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")  # line breaks etc.: never valid in a name we send to a server
 
 
 class TargetError(RuntimeError):
@@ -64,8 +66,7 @@ def load_all() -> list[dict]:
 
 
 def _save_all(items: list[dict]) -> None:
-    HOME.mkdir(parents=True, exist_ok=True)
-    _settings_path().write_text(json.dumps({"targets": items}, ensure_ascii=False, indent=1), encoding="utf-8")
+    credstore.write_private(_settings_path(), json.dumps({"targets": items}, ensure_ascii=False, indent=1))
 
 
 def public(t: dict) -> dict:
@@ -104,15 +105,19 @@ def save(site: Path, data: dict, password: str | None = None) -> dict:
         t["site_url"] += "/"
     if typ in ("sftp", "ftp"):
         host = str(data.get("host") or "").strip()
-        if not re.match(r"^[A-Za-z0-9.\-]+$", host):
+        if not re.match(r"^[A-Za-z0-9.\-]+$", host) or host.startswith("-"):
             raise TargetError("host must be a host name or IP address")
         port = int(data.get("port") or (22 if typ == "sftp" else 21))
+        if not 0 < port < 65536:
+            raise TargetError("port must be between 1 and 65535")
         user = str(data.get("user") or "").strip()
-        if not user or re.search(r"[\s@:]", user):
-            raise TargetError("user name is required (no spaces, @ or :)")
+        if not user or re.search(r"[\s@:]", user) or user.startswith("-") or CONTROL.search(user):
+            raise TargetError("user name is required (no spaces, @ or :, and not starting with -)")
         remote = str(data.get("remote_path") or "").strip() or "/"
         if ".." in remote.split("/"):
             raise TargetError("remote path must not contain ..")
+        if CONTROL.search(remote):
+            raise TargetError("remote path must not contain line breaks or other control characters")
         t.update(host=host, port=port, user=user, remote_path=remote)
     if typ == "sftp":
         t["auth"] = data.get("auth") if data.get("auth") in ("key", "password") else "key"
@@ -208,9 +213,9 @@ class FtpTransport:
         return posixpath.join(self.t["remote_path"], rel)
 
     def _mkdirs(self, rdir: str) -> None:
-        cur = ""
+        cur = "/" if rdir.startswith("/") else ""  # a relative remote path stays relative to the login folder
         for part in [p for p in rdir.split("/") if p]:
-            cur += "/" + part
+            cur = posixpath.join(cur, part) if cur else part
             try:
                 self.ftp.mkd(cur)
             except ftplib.error_perm:
@@ -241,9 +246,27 @@ class FtpTransport:
         return "ftp ok: " + self.ftp.pwd()
 
 
+def _askpass_helper() -> str:
+    """The program OpenSSH runs to get the password. On Windows the .cmd next to this file; on
+    macOS/Linux a two-line script in the tool folder that runs askpass.py with this same Python
+    (so it sees the same keyring), whatever file modes a downloaded copy of the tool has."""
+    here = Path(__file__).resolve().parent
+    if os.name == "nt":
+        return str(here / "askpass.cmd")
+    script = f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(here / 'askpass.py'))}\n"
+    path = credstore.private_home() / "askpass.sh"
+    if not path.is_file() or path.read_text(encoding="utf-8") != script:
+        credstore.write_private(path, script)
+    os.chmod(path, 0o700)
+    return str(path)
+
+
 class SftpTransport:
-    """Batches commands for the system `sftp` (OpenSSH). Passwords are passed through
-    SSH_ASKPASS (askpass.py reads them from the credential store), never on the command line."""
+    """Batches commands for the system `sftp` (OpenSSH) in batch mode (`-b -`): a failing command
+    stops the batch and sftp exits non-zero, while commands written with a leading "-" (mkdir of a
+    folder that may exist, rm of a file that may be gone) may fail without stopping it. Passwords
+    and key passphrases are passed through SSH_ASKPASS (askpass.py reads them from the credential
+    store), never on the command line."""
 
     def __init__(self, t: dict, runner=None):
         self.t, self.run = t, runner or subprocess.run
@@ -258,6 +281,8 @@ class SftpTransport:
         return False
 
     def _q(self, s: str) -> str:
+        if CONTROL.search(s):  # a line break would end the command and start another one
+            raise TargetError(f"cannot send a name with a line break or control character over sftp: {s!r}")
         return '"' + s.replace("\\", "/").replace('"', '\\"') + '"'
 
     def _path(self, rel: str) -> str:
@@ -268,41 +293,54 @@ class SftpTransport:
         cmd = [shutil.which("sftp") or "sftp", "-P", str(t["port"]), "-o", "StrictHostKeyChecking=accept-new",
                "-o", "ConnectTimeout=20"]
         env = dict(os.environ)
-        if t.get("auth") == "key":
-            cmd += ["-i", t["key_file"], "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"]
-        else:
-            helper = Path(__file__).with_name("askpass.cmd" if os.name == "nt" else "askpass.py")
-            env.update(SSH_ASKPASS=str(helper), SSH_ASKPASS_REQUIRE="force", DISPLAY=env.get("DISPLAY", ":0"),
+        key = t.get("auth") == "key"
+        if key:
+            cmd += ["-i", t["key_file"], "-o", "IdentitiesOnly=yes"]
+        if not key or credstore.has_secret(_secret_key(t)):  # a password, or the passphrase of the key
+            env.update(SSH_ASKPASS=_askpass_helper(), SSH_ASKPASS_REQUIRE="force", DISPLAY=env.get("DISPLAY", ":0"),
                        SITE_EDITOR_SECRET=_secret_key(t), SITE_EDITOR_PYTHON=sys.executable)
-            cmd += ["-o", "BatchMode=no", "-o", "PreferredAuthentications=password,keyboard-interactive"]
-        cmd.append(f"{t['user']}@{t['host']}")
+            # ssh keeps the first value it is given: this must come before -b, which adds BatchMode=yes
+            cmd += ["-o", "BatchMode=no"]
+            if not key:
+                cmd += ["-o", "PreferredAuthentications=password,keyboard-interactive"]
+        else:
+            cmd += ["-o", "BatchMode=yes"]
+        cmd += ["-b", "-", f"{t['user']}@{t['host']}"]
         return cmd, env
 
     def _exec(self, lines: list[str]) -> str:
         cmd, env = self.command()
-        p = self.run(cmd, input="\n".join(lines + ["bye"]) + "\n", capture_output=True, text=True, env=env, timeout=600)
-        errors = [ln for ln in (p.stderr or "").splitlines()
-                  if re.search(r"denied|not found|No such file|Couldn't|failure|error", ln, re.I)
-                  and not ln.startswith("Warning: Permanently added")]
-        if p.returncode != 0 or errors:
-            raise TargetError("sftp: " + ("; ".join(errors[:3]) or f"exit code {p.returncode}"))
+        p = self.run(cmd, input="\n".join(lines + ["bye"]) + "\n", capture_output=True, text=True,
+                     encoding="utf-8", errors="replace", env=env, timeout=600)
+        if p.returncode != 0:  # batch mode: a command without "-" failed, or the connection did
+            errors = [ln.strip() for ln in (p.stderr or "").splitlines()
+                      if ln.strip() and not ln.startswith("Warning: Permanently added")]
+            raise TargetError("sftp: " + ("; ".join(errors[-3:]) or f"exit code {p.returncode}"))
         return p.stdout
 
     def flush(self) -> None:
         ops, self.ops = self.ops, []
         self._exec(ops)
 
+    def get_many(self, items: list[tuple[str, Path]]) -> set[str]:
+        """Download many files in one session; returns the ones the server had. A file that is
+        missing on the server is skipped, but a failed connection raises: a backup must never
+        mistake an unreachable server for files that do not exist."""
+        if not items:
+            return set()
+        for _, local in items:
+            local.parent.mkdir(parents=True, exist_ok=True)
+        self._exec([f"-get {self._q(self._path(rel))} {self._q(str(local))}" for rel, local in items])
+        return {rel for rel, local in items if local.is_file()}
+
     def get(self, rel: str, local: Path) -> bool:
-        local.parent.mkdir(parents=True, exist_ok=True)
-        cmd, env = self.command()
-        self.run(cmd, input=f"-get {self._q(self._path(rel))} {self._q(str(local))}\nbye\n",
-                     capture_output=True, text=True, env=env, timeout=600)
-        return local.is_file()
+        return rel in self.get_many([(rel, local)])
 
     def put(self, local: Path, rel: str) -> None:
-        parts = posixpath.dirname(self._path(rel)).split("/")
-        for i in range(2, len(parts) + 1):
-            self.ops.append(f"-mkdir {self._q('/'.join(parts[:i]))}")
+        rdir = posixpath.dirname(self._path(rel))
+        parts = [p for p in rdir.split("/") if p]
+        for i in range(1, len(parts) + 1):  # every level, also the first one of a relative path
+            self.ops.append(f"-mkdir {self._q(('/' if rdir.startswith('/') else '') + '/'.join(parts[:i]))}")
         self.ops.append(f"put {self._q(str(local))} {self._q(self._path(rel))}")
 
     def delete(self, rel: str) -> None:
@@ -339,6 +377,9 @@ def local_files(site: Path) -> dict[str, str]:
             rel = Path(root, f).relative_to(site).as_posix()
             if IGNORE_FILES.search(rel):
                 continue
+            if CONTROL.search(rel):
+                raise TargetError(f"rename this file before publishing (its name has a line break or control "
+                                  f"character): {rel!r}")
             out[rel] = hashlib.sha256(Path(root, f).read_bytes()).hexdigest()
             if len(out) > MAX_FILES:
                 raise TargetError(f"more than {MAX_FILES} files: is --site the right folder?")
@@ -422,13 +463,13 @@ def run_deploy(t: dict, message: str, change_id: str, log=print) -> dict:
     meta = {"at": stamp, "message": message, "added": [], "replaced": [], "deleted": [], "manifest_before": before}
     log(f"connect: {_where(t)}")
     with transport(t) as tr:
-        for f in r["files"]:  # 1. back up what is on the server now
-            if f["status"] in ("modified", "deleted") or (f["status"] == "added" and not before):
-                if tr.get(f["path"], bdir / "files" / f["path"]):
-                    meta["replaced" if f["status"] != "deleted" else "deleted"].append(f["path"])
-                elif f["status"] != "deleted":
-                    meta["added"].append(f["path"])
-            elif f["status"] == "added":
+        wanted = [f["path"] for f in r["files"]  # 1. back up what is on the server now
+                  if f["status"] in ("modified", "deleted") or (f["status"] == "added" and not before)]
+        got = _fetch_all(tr, [(p, bdir / "files" / p) for p in wanted])
+        for f in r["files"]:
+            if f["path"] in got:
+                meta["replaced" if f["status"] != "deleted" else "deleted"].append(f["path"])
+            elif f["status"] != "deleted":
                 meta["added"].append(f["path"])
         log(f"backup: {len(meta['replaced']) + len(meta['deleted'])} file(s) saved locally")
         (bdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -458,18 +499,20 @@ def run_deploy(t: dict, message: str, change_id: str, log=print) -> dict:
     return result
 
 
+def _fetch_all(tr, items: list[tuple[str, Path]]) -> set[str]:
+    """Download (remote rel, local path) pairs; returns the rels the server had."""
+    if hasattr(tr, "get_many"):
+        return tr.get_many(items)
+    return {rel for rel, local in items if tr.get(rel, local)}
+
+
 def verify_urls(site_url: str, site: Path, paths: list[str], log, wait_sec: int = 90) -> list[dict]:
     out, deadline = [], time.time() + wait_sec
     for p in paths:
-        want, match, url = (site / p).read_bytes(), False, site_url + p
-        while time.time() < deadline:
-            try:
-                req = urllib.request.Request(f"{url}?v={int(time.time())}", headers={"Cache-Control": "no-cache"})
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    match = resp.read() == want
-            except OSError:
-                match = False
-            if match:
+        want, url = (site / p).read_bytes(), deploy.live_url(site_url, p)
+        while True:  # every file is checked at least once, even after the deadline
+            match = deploy.same_bytes(f"{url}?v={int(time.time())}", want)
+            if match or time.time() >= deadline:
                 break
             time.sleep(4)
         log(f"live {'OK ' if match else 'DIFF'} {p}")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""SSH_ASKPASS helper: prints the stored password for one target to OpenSSH.
+"""SSH_ASKPASS helper: prints the stored password (or key passphrase) for one target to OpenSSH.
 
-OpenSSH runs this program when it needs a password; the secret comes from the OS
+OpenSSH runs this program when it needs a password; the secret comes from the
 credential store (credstore.py) and only travels through this pipe to ssh."""
 import os
 import sys
