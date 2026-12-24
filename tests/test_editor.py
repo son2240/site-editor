@@ -154,6 +154,22 @@ class DeployTest(unittest.TestCase):
         with self.assertRaises(deploy.DeployError):
             deploy.deploy(self.site, "x", r["change_id"], log=lambda s: None)
 
+    def test_secret_scan_coverage(self):
+        site = Path(tempfile.mkdtemp(prefix="scan-"))
+        a, z = "abcdefghijklmnopqrstuvwxyz0123456789", "ABCDEFGHIJKLMNOPQRSTUVWX"
+        leaks = {  # built at run time: the source holds no token-shaped text
+            "stripe.js": "sk_" + "live_" + a, "gitlab.txt": "glpat-" + a, "npm.txt": "npm_" + a,
+            "hook.js": "https://hooks." + "slack.com/services/T0" + z[:8] + "/B0" + z[:8] + "/" + a[:24],
+            "hf.txt": "hf_" + a, "aws.ini": "aws_secret_access_key = " + (a + z)[:40],
+            "ok.html": "<p>sk_test_ and pk_live_ keys are meant to be public</p>",
+        }
+        for name, text in leaks.items():
+            (site / name).write_text(text, encoding="utf-8")
+        names = ["id_ed25519", ".npmrc", ".aws/credentials", "serviceAccountKey.json", "id_ed25519.pub", "index.html"]
+        files = [{"path": n, "status": "added"} for n in [*leaks, *names]]
+        found = {f["path"] for f in deploy.scan(site, files)}
+        self.assertEqual(found, set(leaks) - {"ok.html"} | set(names) - {"index.html"})
+
     def test_secret_scan_sees_non_ascii_file_names(self):
         fake = "xox" + "b-1234567890-abcdefghij"  # built at run time: the source holds no token-shaped text
         (self.site / "비밀.txt").write_text(f"token = {fake}\n", encoding="utf-8")

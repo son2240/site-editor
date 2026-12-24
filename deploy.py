@@ -26,14 +26,23 @@ import urllib.request
 from pathlib import Path
 
 SECRET_PATTERNS = [
-    ("slack token", re.compile(rb"xox[abposr]-[A-Za-z0-9-]{10,}")),
+    ("slack token", re.compile(rb"xox[abposr]-[A-Za-z0-9-]{10,}|\bxapp-\d-[A-Z0-9]+-\d+-[a-f0-9]{20,}")),
+    ("slack webhook", re.compile(rb"hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]{16,}")),
+    ("discord webhook", re.compile(rb"discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]{40,}")),
     ("github token", re.compile(rb"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}")),
+    ("gitlab token", re.compile(rb"\bglpat-[A-Za-z0-9_-]{20,}")),
+    ("npm token", re.compile(rb"\bnpm_[A-Za-z0-9]{36}\b")),
     ("openai/anthropic key", re.compile(rb"\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}")),
-    ("aws key", re.compile(rb"\bAKIA[0-9A-Z]{16}\b")),
-    ("google key", re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("hugging face token", re.compile(rb"\bhf_[A-Za-z0-9]{34,}")),
+    ("stripe secret key", re.compile(rb"\b[rs]k_live_[A-Za-z0-9]{20,}")),
+    ("sendgrid key", re.compile(rb"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b")),
+    ("aws key", re.compile(rb"\bAKIA[0-9A-Z]{16}\b|aws_secret_access_key\s*[=:]\s*['\"]?[A-Za-z0-9/+=]{40}", re.I)),
+    ("google key", re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b|\bGOCSPX-[A-Za-z0-9_-]{28}")),
     ("private key", re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
 ]
-BLOCKED_NAMES = re.compile(r"(^|/)(\.env(\..*)?|.*\.(pem|key|p12|pfx)|id_rsa.*|credentials.*\.json)$", re.I)
+BLOCKED_NAMES = re.compile(r"(^|/)(\.env(\..*)?|.*\.(pem|key|p12|pfx|jks|keystore|kdbx)|id_(rsa|dsa|ecdsa|ed25519).*"
+                           r"|credentials.*\.json|service-?account.*\.json|\.aws/credentials|\.git-credentials"
+                           r"|\.npmrc|[._]netrc|\.pgpass)$", re.I)
 MAX_DIFF_CHARS = 200_000
 
 
