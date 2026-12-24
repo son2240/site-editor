@@ -10,11 +10,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.13"]  # the oldest supported version and the newest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - run: git config --global user.name ci && git config --global user.email ci@example.invalid
       - run: python -m unittest discover -s tests -v
