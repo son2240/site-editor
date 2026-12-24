@@ -420,6 +420,12 @@ def make_handler(app: App):
         def log_message(self, fmt, *args):  # quiet: request lines may contain the token
             pass
 
+        def handle(self):
+            try:
+                super().handle()
+            except (ConnectionResetError, BrokenPipeError):
+                pass  # the browser closed a kept-alive connection (e.g. a thumbnail browser quitting)
+
         # -- plumbing ----------------------------------------------------------
         def _send(self, code, body: bytes, ctype: str, extra=None):
             self.send_response(code)

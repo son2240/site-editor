@@ -298,6 +298,23 @@ class AppRoutes(unittest.TestCase):
         self.assertIn(b"confirmation", body)
 
 
+@unittest.skipUnless(launcher._app_browser(), "needs Edge or Chrome")
+class Thumbnails(unittest.TestCase):
+    def test_several_thumbnails_at_once(self):
+        import thumbs
+        out = {}
+        pages = {f"t{i}": f"data:text/html,<body style='background:%23{i}{i}{i}'><h1>Site {i}</h1>" for i in range(3)}
+        workers = [threading.Thread(target=lambda k=k, u=u: out.__setitem__(k, thumbs.render(k, u, timeout=60)))
+                   for k, u in pages.items()]
+        for w in workers:
+            w.start()
+        for w in workers:
+            w.join()
+        for k in pages:  # all of them: one shared browser profile let only the first one through
+            self.assertIsNotNone(out[k], k)
+            self.assertTrue(out[k].read_bytes().startswith(b"\x89PNG"), k)
+
+
 class Launcher(unittest.TestCase):
     def test_session_file_round_trip(self):
         launcher.write_session(9999, "abc")
