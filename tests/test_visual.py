@@ -1,11 +1,18 @@
-"""Visual editing back end: HTML source mapping, CSS rules, unified save, design preview route."""
+"""Visual editing: HTML source mapping, CSS rules, unified save, design preview route, the in-page bridge."""
+import json
+import shutil
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
 import _env  # noqa: F401
+import credstore
 import editor
 import htmlmap
+import launcher
+import projects
 import styles
 
 PAGE = """<!doctype html>
@@ -139,6 +146,71 @@ class SaveAll(unittest.TestCase):
         self.assertFalse(self.ed.is_git)
         with self.assertRaises(PermissionError):
             self.ed.discard("index.html")
+
+
+@unittest.skipUnless(launcher._app_browser(), "needs Edge or Chrome")
+class BridgeInBrowser(unittest.TestCase):
+    """static/bridge.js inside the real editor page, driven through a headless browser."""
+
+    @classmethod
+    def setUpClass(cls):
+        import cdp
+        shutil.rmtree(credstore.HOME, ignore_errors=True)
+        projects.save_settings({"storage": tempfile.mkdtemp(prefix="bridge-store-")})
+        site = Path(tempfile.mkdtemp(prefix="bridge-site-")) / "site"
+        site.mkdir()
+        (site / "index.html").write_text(PAGE, encoding="utf-8")
+        cls.pid = projects.add_folder(site)["id"]
+        cls.srv = editor.serve(0, "tok")
+        port = cls.srv.server_address[1]
+        cls.srv.RequestHandlerClass = editor.make_handler(editor.App("tok", port))
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{port}"
+        cls.browser = cdp.Browser()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.srv.shutdown()
+
+    def run_in_editor(self, script: str) -> dict:
+        """Open the project in the editor, wait for the page's bridge, run `script` (an async
+        function body that sees the preview window as `w`), return what it returns."""
+        b = self.browser
+        tid = b.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+        sid = b.call("Target.attachToTarget", {"targetId": tid, "flatten": True})["sessionId"]
+        try:
+            b.call("Page.navigate", {"url": f"{self.base}/p/{self.pid}/?t=tok"}, session=sid)
+            js = ("(async () => { const sleep = ms => new Promise(r => setTimeout(r, ms));"
+                  " for (let i = 0; i < 200; i++) { const f = document.getElementById('preview');"
+                  " if (f && f.contentWindow && f.contentWindow.SEB) break; await sleep(50); }"
+                  " const w = document.getElementById('preview').contentWindow;"
+                  " return JSON.stringify(await (async () => {" + script + "})()); })()")
+            deadline = time.time() + 30
+            while True:  # the first navigation may still be on its way through the cookie redirect
+                r = b.call("Runtime.evaluate", {"expression": js, "awaitPromise": True, "returnByValue": True},
+                           session=sid, timeout=40)
+                if "exceptionDetails" not in r or time.time() > deadline:
+                    break
+                time.sleep(0.3)
+            self.assertNotIn("exceptionDetails", r, r)
+            return json.loads(r["result"]["value"])
+        finally:
+            b.call("Target.closeTarget", {"targetId": tid}, timeout=5)
+
+    def test_ctrl_enter_finishes_text_editing_without_errors(self):
+        out = self.run_in_editor("""
+            const d = w.document, errors = [];
+            w.addEventListener("error", e => errors.push(String(e.message)));
+            const h1 = d.querySelector("h1");
+            h1.dispatchEvent(new w.MouseEvent("dblclick", { bubbles: true }));
+            const started = w.SEB.isEditing();
+            h1.textContent = "Typed title";
+            d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+            await new Promise(r => setTimeout(r, 50));
+            return { started, editing: w.SEB.isEditing(), errors, edits: S.html.map(e => e.html) };
+        """)
+        self.assertEqual(out, {"started": True, "editing": False, "errors": [], "edits": ["Typed title"]})
 
 
 if __name__ == "__main__":

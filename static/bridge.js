@@ -445,9 +445,11 @@
   textbar.querySelector('[data-t="color"]').addEventListener("input", function (e) { if (editing) applyText({ color: e.target.value }); });
   document.addEventListener("keydown", function (e) {
     if (editing) {
+      // finishEdit() clears `editing`, so test everything before calling it
+      var done = e.key === "Enter" && (e.ctrlKey || e.metaKey ||
+        (!e.shiftKey && /^(H[1-6]|SPAN|A|B|STRONG|LABEL|BUTTON)$/.test(editing.tagName)));
       if (e.key === "Escape") { e.preventDefault(); finishEdit(false); }
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finishEdit(true); }
-      if (e.key === "Enter" && !e.shiftKey && /^(H[1-6]|SPAN|A|B|STRONG|LABEL|BUTTON)$/.test(editing.tagName)) { e.preventDefault(); finishEdit(true); }
+      else if (done) { e.preventDefault(); finishEdit(true); }
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? SE.redo() : SE.undo(); }
