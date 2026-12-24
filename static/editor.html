@@ -849,7 +849,8 @@ async function openDeploy() {
   const rollbackBtn = el("button", { class: "btn danger", text: "직전 배포 되돌리기", onclick: () => doRollback(target) });
   if (!r.files.length) {
     body.append(el("div", { class: "banner ok", text: "올릴 변경이 없습니다. 공개 사이트가 이미 최신입니다." }));
-    foot.append(r.can_rollback ? rollbackBtn : null, el("button", { class: "btn", "data-close": "", text: "닫기" }));
+    if (r.can_rollback) foot.append(rollbackBtn);
+    foot.append(el("button", { class: "btn", "data-close": "", text: "닫기" }));
     return;
   }
   if (r.first_deploy) body.append(el("div", { class: "banner info", text: "이 서버에 처음 올립니다. 서버에 같은 이름의 파일이 있으면 먼저 내려받아 백업한 뒤 덮어씁니다." }));
@@ -871,7 +872,8 @@ async function openDeploy() {
     catch (e) { body.append(el("div", { class: "banner bad", text: "시작하지 못했습니다: " + e.message })); return; }
     watchJob(body, foot, "배포");
   };
-  foot.append(r.can_rollback ? rollbackBtn : null, el("button", { class: "btn", "data-close": "", text: "취소" }), go);
+  if (r.can_rollback) foot.append(rollbackBtn);  // (DOM append() would print a null as the text "null")
+  foot.append(el("button", { class: "btn", "data-close": "", text: "취소" }), go);
 }
 async function doRollback(target) {
   const what = target.type === "git" ? "마지막 커밋을 되돌리는 커밋을 만들어 push 합니다" : "직전 배포 때 백업한 서버 파일을 다시 올리고, 그때 새로 올린 파일은 지웁니다";
