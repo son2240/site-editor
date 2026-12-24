@@ -13,8 +13,8 @@ jobs:
         python: ["3.10", "3.13"]  # the oldest supported version and the newest
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: git config --global user.name ci && git config --global user.email ci@example.invalid
