@@ -8,6 +8,9 @@
 The server runs once per user. Its port and the random access token are kept in
 ~/.site-editor/session.json, which only this user can read, so the launcher can open
 the window without asking for anything.
+
+Desktop shortcuts and "start with Windows" exist on Windows only; elsewhere run
+`python3 launcher.py` (it opens the editor in Edge/Chrome or the default browser).
 """
 from __future__ import annotations
 
@@ -28,6 +31,7 @@ sys.path.insert(0, str(HERE))
 import credstore  # noqa: E402
 
 APP_NAME = "사이트 편집기"
+WINDOW_TITLES = (APP_NAME, "Site Editor")  # the window title follows the interface language
 PORT = int(os.environ.get("SITE_EDITOR_PORT") or 8770)
 SESSION = credstore.HOME / "session.json"
 
@@ -41,12 +45,7 @@ def read_session() -> dict | None:
 
 
 def write_session(port: int, token: str) -> None:
-    credstore.HOME.mkdir(parents=True, exist_ok=True)
-    SESSION.write_text(json.dumps({"port": port, "token": token, "pid": os.getpid()}), encoding="utf-8")
-    try:
-        os.chmod(SESSION, 0o600)
-    except OSError:
-        pass
+    credstore.write_private(SESSION, json.dumps({"port": port, "token": token, "pid": os.getpid()}))
 
 
 def new_token() -> str:
@@ -84,7 +83,7 @@ def focus_existing_window() -> bool:
         if n:
             buf = ctypes.create_unicode_buffer(n + 1)
             user32.GetWindowTextW(hwnd, buf, n + 1)
-            if buf.value.startswith(APP_NAME):
+            if buf.value.startswith(WINDOW_TITLES):
                 found.append(hwnd)
                 return False
         return True
@@ -102,14 +101,20 @@ def focus_existing_window() -> bool:
 
 
 def _app_browser() -> str | None:
-    """A Chromium browser that can open a page as an app window (no tabs, no address bar)."""
-    candidates = [
-        os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
-        os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
-        os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
-        os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
-        shutil.which("msedge") or "", shutil.which("google-chrome") or "", shutil.which("chromium") or "",
-    ]
+    """A Chromium browser (Edge or Chrome) that can open a page as an app window (no tabs, no
+    address bar) and take headless screenshots. Windows, macOS and Linux install locations."""
+    if os.name == "nt":
+        candidates = [os.path.expandvars(p) for p in (
+            r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+            r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
+            r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+            r"%LocalAppData%\Google\Chrome\Application\chrome.exe")]
+    else:
+        candidates = [f"{root}/Applications/{app}.app/Contents/MacOS/{app}"
+                      for root in ("", os.path.expanduser("~"))
+                      for app in ("Microsoft Edge", "Google Chrome", "Chromium")] if sys.platform == "darwin" else []
+    candidates += [shutil.which(n) or "" for n in ("msedge", "microsoft-edge", "google-chrome", "google-chrome-stable",
+                                                   "chromium", "chromium-browser")]
     return next((c for c in candidates if c and os.path.isfile(c)), None)
 
 
@@ -131,9 +136,8 @@ def start_server() -> None:
     flags = 0
     if os.name == "nt":
         flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-    log = credstore.HOME / "server.log"
-    credstore.HOME.mkdir(parents=True, exist_ok=True)
-    with open(log, "ab") as out:
+    log = credstore.private_home() / "server.log"
+    with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "ab") as out:
         subprocess.Popen([_pythonw(), str(HERE / "editor.py"), "--app", "--no-browser", "--port", str(PORT)],
                          stdout=out, stderr=out, stdin=subprocess.DEVNULL, creationflags=flags, close_fds=True,
                          cwd=str(HERE))
@@ -158,7 +162,27 @@ def open_app() -> None:
         open_window(target)
 
 
-# -- shortcuts -------------------------------------------------------------------
+def reveal(folder: str) -> None:
+    """Show a folder in Explorer, Finder or the Linux file manager."""
+    if not Path(folder).is_dir():
+        raise FileNotFoundError(f"folder not found: {folder}")
+    if os.name == "nt":
+        os.startfile(folder)  # noqa: S606 - opens Explorer on the user's own folder
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+
+
+# -- shortcuts (Windows) ---------------------------------------------------------
+def shortcuts_supported() -> bool:
+    return os.name == "nt"
+
+
+def _windows_only() -> None:
+    if not shortcuts_supported():
+        raise RuntimeError("shortcuts and start-with-Windows are only available on Windows")
+
+
 def _shell_folder(name: str) -> Path:
     """Desktop / Programs / Startup folder of the current user (handles OneDrive desktops)."""
     ps = f"[Environment]::GetFolderPath('{name}')"
@@ -190,6 +214,7 @@ def shortcut_paths() -> dict[str, Path]:
 
 
 def install() -> dict:
+    _windows_only()
     paths = shortcut_paths()
     make_shortcut(paths["desktop"])
     make_shortcut(paths["start_menu"])
@@ -198,6 +223,7 @@ def install() -> dict:
 
 def set_startup(enabled: bool) -> bool:
     """Optional: start the server quietly when this user signs in to Windows."""
+    _windows_only()
     lnk = shortcut_paths()["startup"]
     if enabled:
         make_shortcut(lnk, "--background", minimized=True)
@@ -207,13 +233,16 @@ def set_startup(enabled: bool) -> bool:
 
 
 def startup_enabled() -> bool:
+    if not shortcuts_supported():
+        return False
     try:
         return shortcut_paths()["startup"].exists()
-    except SystemExit:
+    except (SystemExit, OSError):
         return False
 
 
 def uninstall() -> None:
+    _windows_only()
     for p in shortcut_paths().values():
         if p.exists():
             p.unlink()
@@ -221,14 +250,18 @@ def uninstall() -> None:
 
 def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if "--install" in args:
-        done = install()
-        print("바로가기를 만들었습니다:\n  " + "\n  ".join(done.values()))
-        return 0
-    if "--uninstall" in args:
-        uninstall()
-        print("바로가기를 지웠습니다.")
-        return 0
+    try:
+        if "--install" in args:
+            done = install()
+            print("바로가기를 만들었습니다:\n  " + "\n  ".join(done.values()))
+            return 0
+        if "--uninstall" in args:
+            uninstall()
+            print("바로가기를 지웠습니다.")
+            return 0
+    except RuntimeError as e:
+        print(e, file=sys.stderr)
+        return 1
     if "--background" in args:
         ensure_server()
         return 0

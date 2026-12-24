@@ -2,7 +2,9 @@
 import http.client
 import io
 import json
+import os
 import shutil
+import sys
 import tempfile
 import threading
 import unittest
@@ -208,6 +210,17 @@ class AppRoutes(unittest.TestCase):
         self.assertEqual(h["Content-Type"], "application/zip")
         self.assertIn("index.html", zipfile.ZipFile(io.BytesIO(body)).namelist())
 
+    def test_settings_work_where_there_are_no_windows_shortcuts(self):
+        with mock.patch.object(launcher, "shortcuts_supported", return_value=False):  # macOS / Linux
+            st, body, _ = self.req("GET", "/api/settings", token=True)
+            self.assertEqual(st, 200, body)
+            self.assertEqual((json.loads(body)["shortcuts"], json.loads(body)["startup"]), (False, False))
+            st, body, _ = self.req("POST", "/api/settings", {"startup": True, "storage": ""}, token=True)
+            self.assertEqual(st, 200, body)  # the Windows-only switch is ignored, the rest is saved
+            st, body, _ = self.req("POST", "/api/install", {}, token=True)
+            self.assertEqual(st, 400)
+            self.assertIn(b"only available on Windows", body)
+
     def test_deploy_still_needs_confirmation(self):
         st, body, _ = self.req("POST", f"/api/p/{self.pid}/deploy", {"target": "x", "change_id": "x"}, token=True)
         self.assertEqual(st, 400)
@@ -218,6 +231,31 @@ class Launcher(unittest.TestCase):
     def test_session_file_round_trip(self):
         launcher.write_session(9999, "abc")
         self.assertEqual(launcher.url("/x"), "http://127.0.0.1:9999/x?t=abc")
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_session_file_is_private(self):
+        launcher.write_session(9999, "abc")
+        self.assertEqual(os.stat(launcher.SESSION).st_mode & 0o777, 0o600)
+
+    def test_reveal_opens_the_folder_on_every_os(self):
+        d = tempfile.mkdtemp()
+        if os.name == "nt":
+            with mock.patch.object(launcher.os, "startfile", create=True) as start:
+                launcher.reveal(d)
+            start.assert_called_once_with(d)
+        else:
+            with mock.patch.object(launcher.subprocess, "Popen") as popen:
+                launcher.reveal(d)
+            self.assertEqual(popen.call_args[0][0], ["open" if sys.platform == "darwin" else "xdg-open", d])
+        with self.assertRaises(FileNotFoundError):
+            launcher.reveal(d + "-missing")
+
+    def test_browser_is_found_in_macos_applications(self):
+        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        with mock.patch.object(launcher.os, "name", "posix"), mock.patch.object(launcher.sys, "platform", "darwin"), \
+                mock.patch.object(launcher.shutil, "which", return_value=None), \
+                mock.patch.object(launcher.os.path, "isfile", side_effect=lambda p: p == chrome):
+            self.assertEqual(launcher._app_browser(), chrome)
 
     def test_ping_false_when_nothing_listens(self):
         self.assertFalse(launcher.ping(1, timeout=0.2))

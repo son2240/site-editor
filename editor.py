@@ -22,7 +22,6 @@ import base64
 import difflib
 import json
 import mimetypes
-import os
 import re
 import secrets
 import shutil
@@ -559,8 +558,8 @@ def make_handler(app: App):
                     return self._json(app.import_job)
                 if path == "/api/settings":
                     return self._json({"storage": str(projects.storage_root()), "startup": launcher.startup_enabled(),
-                                       "secret_store": credstore.backend(), "templates":
-                                       {k: v[0] for k, v in projects.TEMPLATES.items()}})
+                                       "shortcuts": launcher.shortcuts_supported(), "secret_store": credstore.backend(),
+                                       "templates": {k: v[0] for k, v in projects.TEMPLATES.items()}})
             else:
                 if path == "/api/projects/upload-file":  # raw bytes, not JSON
                     projects.upload_file(q["upload"], q["path"], self._body_bytes(projects.MAX_UPLOAD_BYTES))
@@ -594,15 +593,13 @@ def make_handler(app: App):
                     app.editors.pop(b["id"], None)
                     return self._json(projects.delete(b["id"], b.get("confirm", "")))
                 if path == "/api/projects/reveal":
-                    folder = projects.get(b["id"])["path"]
-                    if os.name == "nt":
-                        os.startfile(folder)  # noqa: S606 - opens Explorer on the user's own folder
+                    launcher.reveal(projects.get(b["id"])["path"])  # Explorer, Finder or the Linux file manager
                     return self._json({"ok": True})
                 if path == "/api/install":
                     return self._json(launcher.install())
                 if path == "/api/settings":
                     s = projects.settings()
-                    if "startup" in b:
+                    if "startup" in b and launcher.shortcuts_supported():  # a Windows feature
                         launcher.set_startup(bool(b["startup"]))
                     if b.get("storage"):
                         root = Path(b["storage"]).expanduser()
@@ -707,7 +704,10 @@ def main(argv=None) -> int:
     if a.site:
         path = f"/p/{projects.add_folder(a.site)['id']}/"
     url = f"http://127.0.0.1:{a.port}{path}?t={token}"
-    print(f"Site editor\nOpen: {url}\n(Ctrl+C to stop)", flush=True)
+    if a.app:  # the launcher reads the token from session.json; keep it out of server.log
+        print(f"Site editor on http://127.0.0.1:{a.port}/", flush=True)
+    else:
+        print(f"Site editor\nOpen: {url}\n(Ctrl+C to stop)", flush=True)
     if not a.no_browser:
         threading.Timer(0.5, lambda: launcher.open_window(url)).start()
     try:
