@@ -378,7 +378,7 @@ $("#settingsBtn").onclick = async () => {
   b.append(
     s.shortcuts ? el("label", { class: "switch" }, startup, el("span", {}, "Windows 를 켤 때 조용히 대기", el("small", { text: "켜 두면 바로가기를 누르자마자 창이 뜹니다. 창 없이 뒤에서 기다리기만 합니다." }))) : null,
     el("div", { class: "field" }, el("label", { text: "보관함 위치 (새로 만들기 · 업로드 · 사본이 저장되는 곳)" }), store),
-    el("p", { class: "muted", text: "서버 비밀번호 보관: " + (s.secret_store === "keyring" ? "Windows 자격 증명 관리자" : "이 사용자만 읽는 로컬 파일") }),
+    el("p", { class: "muted" }, "서버 비밀번호 보관: ", el("span", { text: s.secret_store === "keyring" ? "운영체제의 자격 증명 저장소 (Windows 자격 증명 관리자 · macOS 키체인)" : "이 사용자만 읽는 로컬 파일 (~/.site-editor/secrets.json)" })),
     s.shortcuts ? el("button", { class: "btn", text: "바탕화면 · 시작 메뉴 바로가기 만들기", onclick: async () => { try { const r = await api("/api/install", {}); toast("바로가기를 만들었습니다"); } catch (x) { toast(x.message); } } }) : null);
   f.append(el("button", { class: "btn", "data-close": "", text: "닫기" }), el("button", { class: "btn primary", text: "저장", onclick: async () => {
     const body = s.shortcuts ? { startup: startup.checked, storage: store.value } : { storage: store.value };

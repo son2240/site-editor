@@ -683,7 +683,7 @@ def make_handler(app: App):
                 if sub == "/history":
                     return self._json({"items": ed.list_history()})
                 if sub == "/targets":
-                    return self._json({"targets": ed.targets(), "is_git": ed.is_git})
+                    return self._json({"targets": ed.targets(), "is_git": ed.is_git, "secret_store": credstore.backend()})
                 if sub == "/review":
                     return self._json(targets.review(ed.target(q["target"])))
                 if sub == "/job":

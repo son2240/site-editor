@@ -782,10 +782,13 @@ const TYPE_LABEL = { git: "GitHub Pages (git push)", sftp: "SFTP (SSH)", ftp: "F
 async function manageTargets(after) {
   const [body, foot] = openDialog("배포 대상 (서버) 설정");
   const r = await api("/api/targets");
-  body.append(el("div", { class: "banner info", text: "접속 정보는 이 PC에만 저장됩니다. 비밀번호는 Windows 자격 증명 관리자(키체인)에 들어가고 이 화면에도 다시 보이지 않습니다. 사이트 저장소에는 아무것도 기록되지 않습니다." }));
+  body.append(el("div", { class: "banner info", text: r.secret_store === "keyring"  // where credstore.py keeps passwords
+    ? "접속 정보는 이 PC에만 저장됩니다. 비밀번호는 운영체제의 자격 증명 저장소(Windows 자격 증명 관리자, macOS 키체인 등)에 보관되고 이 화면에도 다시 보이지 않습니다. 사이트 저장소에는 아무것도 기록되지 않습니다."
+    : "접속 정보는 이 PC에만 저장됩니다. 비밀번호는 이 사용자만 읽을 수 있는 파일(~/.site-editor/secrets.json)에 보관되고 이 화면에도 다시 보이지 않습니다. keyring 을 설치하면 운영체제의 자격 증명 저장소를 씁니다. 사이트 저장소에는 아무것도 기록되지 않습니다." }));
   r.targets.forEach(t => body.append(el("div", { class: "tgt" },
     el("div", { class: "meta" }, el("strong", { translate: "no", text: t.name }), " ", el("span", { class: "pill", text: TYPE_LABEL[t.type] }),
-      el("small", { text: [t.type === "folder" ? t.folder : t.host ? `${t.user}@${t.host}:${t.port}${t.remote_path}` : "", t.site_url ? "→ " + t.site_url : "", t.has_password ? "비밀번호 저장됨" : ""].filter(Boolean).join("  ·  ") })),
+      el("small", {}, [t.type === "folder" ? t.folder : t.host ? `${t.user}@${t.host}:${t.port}${t.remote_path}` : "", t.site_url ? "→ " + t.site_url : "", t.has_password ? "비밀번호 저장됨" : ""]
+        .filter(Boolean).flatMap((x, i) => i ? ["  ·  ", x] : [x]))),  // separate text pieces, so each one is translated
     el("button", { class: "btn small", text: "접속 시험", onclick: async ev => { ev.target.disabled = true; try { const x = await api("/api/targets/test", { id: t.id }); toast(x.message); } catch (e) { toast("실패: " + e.message); } ev.target.disabled = false; } }),
     t.type !== "git" ? el("button", { class: "btn small", text: "수정", onclick: () => targetForm(t, after) }) : null,
     el("button", { class: "btn small danger", text: "삭제", onclick: async () => { if (confirm(t.name + " 설정(과 저장된 비밀번호)을 지울까요?")) { await api("/api/targets/delete", { id: t.id }); manageTargets(after); } } }))));

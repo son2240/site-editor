@@ -292,6 +292,12 @@ class AppRoutes(unittest.TestCase):
             self.assertEqual(st, 400)
             self.assertIn(b"only available on Windows", body)
 
+    def test_publish_dialog_says_where_passwords_really_go(self):
+        st, body, _ = self.req("GET", f"/api/p/{self.pid}/targets", token=True)
+        self.assertEqual(json.loads(body)["secret_store"], "file")  # the tests run without keyring
+        page = self.req("GET", f"/p/{self.pid}/", cookie=True)[1].decode("utf-8")
+        self.assertIn("~/.site-editor/secrets.json", page)  # the text shown when there is no keyring
+
     def test_deploy_still_needs_confirmation(self):
         st, body, _ = self.req("POST", f"/api/p/{self.pid}/deploy", {"target": "x", "change_id": "x"}, token=True)
         self.assertEqual(st, 400)
